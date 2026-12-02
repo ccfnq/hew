@@ -279,7 +279,8 @@ export function ShopApp() {
   const sceneRef = useRef<Scene | null>(null)
   sceneRef.current = scene
 
-  const fileHostRef = useRef(makeFileHost())
+  // The phone viewer opens files handed to this device, in every build.
+  const fileHostRef = useRef(makeFileHost({ deviceFiles: true }))
   const viewportApi = useRef<ViewportApi | null>(null)
 
   // Document identity is display-only — Shop Mode tracks no dirty/save

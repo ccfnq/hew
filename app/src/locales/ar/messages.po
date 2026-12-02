@@ -11755,7 +11755,7 @@ msgstr "هذه الحافة لها وجه على جانب واحد فقط — ل
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "هذا الوجه مقفل، لذا سيُنشئ هذا كائنًا جديدًا. حرّك للبثق، وانقر للتثبيت — أو اكتب مسافة دقيقة."
 
-#: src/App.tsx
+#: src/io/readBoundFile.ts
 msgid "This file can't be read again from Locus here."
 msgstr ""
 

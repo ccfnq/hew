@@ -11715,7 +11715,7 @@ msgstr "Diese Kante hat nur auf einer Seite eine Fläche – es gibt nichts, wom
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "Diese Fläche ist gesperrt, daher entsteht ein NEUES Objekt. Bewegen zum Extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben."
 
-#: src/App.tsx
+#: src/io/readBoundFile.ts
 msgid "This file can't be read again from Locus here."
 msgstr ""
 

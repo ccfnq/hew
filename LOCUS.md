@@ -10,9 +10,10 @@ The fork keeps upstream's web shell and adds, behind the build flag
 `VITE_HEW_LOCUS=1`:
 
 - a Help menu notice: "Source for this build: github.com/ccfnq/hew";
-- a Locus file host (`app/src/io/locusFileHost.ts`) in place of the
-  browser's disk pickers: Open, Save, Save As, Export and Revert to Saved
-  read and write files in Locus job folders, with sign-in at the host.
+- a Locus file host (`app/src/io/locusFileHost.ts`): model documents live in
+  Locus job folders, so Open, Save, Save As and Revert to Saved read and
+  write there, with sign-in at the host. Exports, Import Image, bug reports
+  and Shop Mode use the browser's own files.
 
 Landing in later commits, behind the same flag:
 

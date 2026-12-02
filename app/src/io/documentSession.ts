@@ -33,7 +33,7 @@ import { t } from '@lingui/core/macro'
 import type { FileRef } from './fileHost'
 import { formatRelativeTime } from './relativeTime'
 import { stripKnownExtension } from './docFormat'
-import { isLocusHandle } from './locusFileHost'
+import { isLocusHandle } from './locusHandle'
 import { isBetaBuild } from '../buildInfo'
 
 /** Snapshot of document session state. */

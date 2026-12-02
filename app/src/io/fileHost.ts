@@ -265,10 +265,14 @@ export const isTauri: boolean =
  *
  * Under Tauri, TauriFileHost is imported dynamically (lazy) so its Tauri-only
  * imports never appear in the web bundle. A web build with `VITE_HEW_LOCUS=1`
- * gets LocusFileHost, with `locus`'s picker and sign-in prompt, and never the
- * browser's own pickers; any other web build gets WebFileHost.
+ * gets LocusFileHost, with `locus`'s picker and sign-in prompt, so model
+ * documents live in Locus; any other web build gets WebFileHost. A surface
+ * that only works with the device's own files (Shop Mode, the phone viewer)
+ * asks for `deviceFiles` and gets WebFileHost in every web build.
  */
-export function makeFileHost(locus: Partial<LocusFileHostDeps> = {}): FileHost {
+export function makeFileHost(
+  { locus = {}, deviceFiles = false }: { locus?: Partial<LocusFileHostDeps>; deviceFiles?: boolean } = {},
+): FileHost {
   if (isTauri) {
     // Dynamic import so the web bundle never pulls in TauriFileHost or its
     // Tauri dependencies.  makeFileHost() is called once (in a useRef) so
@@ -288,6 +292,6 @@ export function makeFileHost(locus: Partial<LocusFileHostDeps> = {}): FileHost {
       writeTo: (path, bytes, format) => hostPromise.then((h) => h.writeTo(path, bytes, format)),
     }
   }
-  if (import.meta.env.VITE_HEW_LOCUS === '1') return new LocusFileHost({ ...UNWIRED_LOCUS, ...locus })
+  if (!deviceFiles && import.meta.env.VITE_HEW_LOCUS === '1') return new LocusFileHost({ ...UNWIRED_LOCUS, ...locus })
   return new WebFileHost()
 }

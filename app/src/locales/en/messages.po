@@ -11928,7 +11928,7 @@ msgstr "This edge has a face on only one side — there's nothing to merge it wi
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 
-#: src/App.tsx
+#: src/io/readBoundFile.ts
 msgid "This file can't be read again from Locus here."
 msgstr "This file can't be read again from Locus here."
 
