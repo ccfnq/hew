@@ -11,14 +11,16 @@
  *
  * A write names the revision this tab last saw as `base_revision` (none
  * creates the item), and Locus refuses it when the item has moved on. The
- * item a window is editing (`registerEdit`) keeps the revision it was opened
- * at until that window saves it, so a newer revision seen meanwhile is never
- * written over. A refusal is a `LibraryRefusedError` whose message is the
- * sentence to show.
+ * item a window is editing (`registerEdit`) builds on the revision its bytes
+ * were opened at until that window saves it, so a newer revision seen
+ * meanwhile is never written over. Writes go through `retryWrite`. A refusal
+ * is a `LibraryRefusedError` whose message is the sentence to show.
  *
- * `subscribe` polls `library/changes` every `POLL_MS` while anyone listens and
- * the page is visible, and on window focus, and notifies when an item's
- * revision changed or a known item went.
+ * `subscribe` polls `library/changes`, from just before the last listing,
+ * every `POLL_MS` while anyone listens and the page is visible, and on window
+ * focus, and notifies when an item's revision changed or a known item went.
+ * A poll never prompts a sign-in: signed out, polls wait until a request the
+ * person made succeeds.
  *
  * The sources file and its cache, and the open-for-editing names (Web Locks),
  * stay in the browser: they are the stock browser store's.
@@ -34,6 +36,7 @@ import {
   SignInRequiredError,
   StaleSaveError,
   locusFetch,
+  retryWrite,
   uploadModel,
 } from '../locus/api'
 
@@ -93,11 +96,16 @@ export function itemPath(fileName: string): string {
 
 const cacheKey = (fileName: string, revision: string): string => `${fileName}@${revision}`
 
-/** Thumbnail keys are content hashes (`valid_thumb_key` in crates/library). */
+/** A thumbnail key is a SHA-256 hex digest: Locus's rule is
+ *  `LibraryItemName::thumbnailFile()`, which serves no other key. */
 function validateThumbKey(key: string): void {
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
-  if (!/^[0-9a-f]{8,64}$/.test(key)) throw new Error(`invalid thumbnail key: ${key}`)
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error(`invalid thumbnail key: ${key}`)
 }
+
+/** How far before a listing was asked for the next `changes` poll starts:
+ *  Locus compares whole seconds, and the two clocks differ a little. */
+export const SINCE_MARGIN_MS = 5_000
 
 export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore {
   const fetchLocus = deps.fetch ?? locusFetch
@@ -110,10 +118,16 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
 
   /** The revision each item was last seen at; null until the first listing. */
   let seen: Map<string, string> | null = null
+  /** The revision of the bytes `read` last returned, per item. */
+  const readAt = new Map<string, string>()
   /** Items open for editing here, at the revision their editor started from. */
   const editing = new Map<string, string | undefined>()
-  /** The `now` of the last `changes` answer; 0 asks for everything. */
+  /** Where the next `changes` poll starts, in ms; 0 until a listing, when
+   *  there is nothing to compare a change with. */
   let since = 0
+  /** A poll found the session signed out: polls wait for a request the
+   *  person made to succeed. */
+  let signedOut = false
 
   const listeners = new Set<() => void>()
   const notify = (): void => listeners.forEach((l) => l())
@@ -127,7 +141,9 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
   async function signedIn<T>(step: () => Promise<T>): Promise<T> {
     for (;;) {
       try {
-        return await step()
+        const done = await step()
+        signedOut = false
+        return done
       } catch (err) {
         if (!(err instanceof SignInRequiredError)) throw err
         if (!(await requestSignIn())) throw new LibraryRefusedError(t`Sign in to Locus to use the Collins Library.`)
@@ -160,6 +176,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     }
     const bytes = new Uint8Array(await res.arrayBuffer())
     see(fileName, revision)
+    readAt.set(fileName, revision)
     await cache.putItem(cacheKey(fileName, revision), bytes).catch(() => {})
     return bytes
   }
@@ -169,29 +186,38 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
   let polling: Promise<void> | null = null
 
   async function pollOnce(): Promise<void> {
-    // oxlint-disable-next-line lingui/no-unlocalized-strings -- API path
-    const res = await fetchLocus(`/library/changes?since=${since}`, { headers: { Accept: 'application/json' } })
+    const res = await fetchLocus(
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- API path
+      `/library/changes?since=${since}`,
+      { headers: { Accept: 'application/json' } },
+      { prompt: false },
+    )
     const answer = (await res.json()) as { items?: ListedItem[]; removed?: string[]; now?: number }
-    const known = seen
+    const known = seen ?? new Map<string, string>()
     let changed = false
     for (const item of answer.items ?? []) {
-      if (known !== null && known.get(item.file_name) !== item.revision) changed = true
-    }
-    for (const name of answer.removed ?? []) {
-      if (known?.has(name)) {
-        known.delete(name)
+      if (known.get(item.file_name) !== item.revision) {
+        known.set(item.file_name, item.revision)
         changed = true
       }
     }
+    for (const name of answer.removed ?? []) {
+      if (known.delete(name)) changed = true
+    }
+    seen = known
     if (typeof answer.now === 'number') since = answer.now
     if (changed) notify()
   }
 
   const poll = (): void => {
+    if (since === 0 || signedOut) return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    // A poll's failure (signed out, Locus unreachable) waits for the next one.
+    // A failed poll (Locus unreachable) waits for the next one; a signed-out
+    // one stops the polls until the person signs in.
     polling ??= pollOnce()
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (err instanceof SignInRequiredError) signedOut = true
+      })
       .finally(() => {
         polling = null
       })
@@ -200,7 +226,6 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
   function startPolling(): void {
     timer = setInterval(poll, POLL_MS)
     if (typeof window !== 'undefined') window.addEventListener('focus', poll)
-    poll()
   }
 
   function stopPolling(): void {
@@ -215,9 +240,11 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     chooseFolder: () => Promise.resolve(null),
 
     list: async () => {
+      const askedAt = Date.now()
       const res = await signedIn(() => fetchLocus('/library', { headers: { Accept: 'application/json' } }))
       const items = (await res.json()) as ListedItem[]
       seen = new Map(items.map((i) => [i.file_name, i.revision]))
+      since = Math.max(since, askedAt - SINCE_MARGIN_MS)
       const live = new Set(items.map((i) => cacheKey(i.file_name, i.revision)))
       try {
         for (const key of await cache.itemKeys()) if (!live.has(key)) await cache.deleteItem(key)
@@ -231,10 +258,15 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       const revision = seen?.get(fileName)
       if (revision !== undefined) {
         const hit = await cache.getItem(cacheKey(fileName, revision)).catch(() => null)
-        if (hit !== null) return hit
+        if (hit !== null) {
+          readAt.set(fileName, revision)
+          return hit
+        }
       }
       return download(fileName)
     },
+
+    revisionRead: (fileName) => readAt.get(fileName) ?? null,
 
     write: async (fileName, bytes) => {
       const base = editing.has(fileName) ? editing.get(fileName) : seen?.get(fileName)
@@ -242,11 +274,13 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       let res: Response
       try {
         res = await signedIn(() =>
-          fetchLocus(itemPath(fileName), {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
-          }),
+          retryWrite(() =>
+            fetchLocus(itemPath(fileName), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
+            }),
+          ),
         )
       } catch (err) {
         throw refused(err)
@@ -260,7 +294,9 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
 
     remove: async (fileName) => {
       try {
-        await signedIn(() => fetchLocus(itemPath(fileName), { method: 'DELETE', headers: { Accept: 'application/json' } }))
+        await signedIn(() =>
+          retryWrite(() => fetchLocus(itemPath(fileName), { method: 'DELETE', headers: { Accept: 'application/json' } })),
+        )
       } catch (err) {
         // An item already gone is removed.
         if (!(err instanceof LocusRequestError && err.status === 404)) throw refused(err)
@@ -274,7 +310,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       const hit = await cache.getThumbnail(key).catch(() => null)
       if (hit !== null) return hit
       try {
-        const res = await fetchLocus(`/library/thumbnails/${key}`)
+        const res = await fetchLocus(`/library/thumbnails/${key}`, {}, { prompt: false })
         const png = new Uint8Array(await res.arrayBuffer())
         await cache.putThumbnail(key, png).catch(() => {})
         return png
@@ -288,11 +324,13 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       await cache.putThumbnail(key, png).catch(() => {})
       try {
         await signedIn(() =>
-          fetchLocus(`/library/thumbnails/${key}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'image/png', Accept: 'application/json' },
-            body: new Uint8Array(png),
-          }),
+          retryWrite(() =>
+            fetchLocus(`/library/thumbnails/${key}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'image/png', Accept: 'application/json' },
+              body: new Uint8Array(png),
+            }),
+          ),
         )
       } catch (err) {
         throw refused(err)
@@ -323,8 +361,8 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     },
     editingNames: () => browser().then((b) => b.editingNames()),
 
-    registerEdit: (name) => {
-      editing.set(name, seen?.get(name))
+    registerEdit: (name, revision) => {
+      editing.set(name, revision)
       return Promise.resolve()
     },
     unregisterEdit: (name) => {

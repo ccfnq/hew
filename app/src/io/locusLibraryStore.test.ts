@@ -7,9 +7,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ForbiddenError, LocusRequestError, StaleSaveError } from '../locus/api'
+import {
+  BusyError,
+  ForbiddenError,
+  LocusRequestError,
+  SignInRequiredError,
+  StaleSaveError,
+  WRITE_RETRY_BACKOFF_MS,
+} from '../locus/api'
+import { syncEditRegistration } from '../library/editRegistration'
 import type { LibraryCache } from './locusLibraryStore'
-import { LibraryRefusedError, POLL_MS, itemPath, makeLocusLibraryStore } from './locusLibraryStore'
+import { LibraryRefusedError, POLL_MS, SINCE_MARGIN_MS, itemPath, makeLocusLibraryStore } from './locusLibraryStore'
 
 function memoryCache(): LibraryCache & { items: Map<string, Uint8Array> } {
   const items = new Map<string, Uint8Array>()
@@ -32,9 +40,11 @@ type Handler = (path: string, init: RequestInit) => Response | Promise<Response>
 
 function harness(routes: Record<string, Handler>) {
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
-  const fetch = vi.fn(async (path: string, init: RequestInit = {}) => {
+  const unprompted: string[] = []
+  const fetch = vi.fn(async (path: string, init: RequestInit = {}, opts: { prompt?: boolean } = {}) => {
     const method = init.method ?? 'GET'
     calls.push({ method, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body })
+    if (opts.prompt === false) unprompted.push(path)
     const handler = routes[`${method} ${path}`] ?? routes[`${method} ${path.replace(/\?.*$/, '')}`]
     if (!handler) throw new LocusRequestError(404, `no route ${method} ${path}`)
     return handler(path, init)
@@ -48,8 +58,9 @@ function harness(routes: Record<string, Handler>) {
     browser: async () => {
       throw new Error('sources are not used here')
     },
+    requestSignIn: async () => true,
   })
-  return { store, calls, cache, upload }
+  return { store, calls, cache, upload, unprompted }
 }
 
 const bytesOf = (s: string): Uint8Array<ArrayBuffer> => new Uint8Array(new TextEncoder().encode(s))
@@ -148,26 +159,70 @@ describe('LocusLibraryStore', () => {
     expect((err as Error).message).toBe(sentence)
   })
 
-  it('keeps the revision an editor opened at, so a newer one seen meanwhile is not written over', async () => {
-    let rev = 'r1'
+  it("refuses an edit's save over a colleague's newer save, building on the revision the edit opened", async () => {
+    vi.useFakeTimers()
+    let head = 'r1'
     const { store, calls } = harness({
-      'GET /library': () => json([{ file_name: 'Chair.hew', size: 1, mtime_ms: 1, revision: rev }]),
-      'GET /library/Chair.hew': () => item(rev),
-      'PUT /library/Chair.hew': () => json({ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r3' }),
+      'GET /library': () => json([{ file_name: 'Chair.hew', size: 1, mtime_ms: 1, revision: head }]),
+      'GET /library/Chair.hew': () => item(head),
+      'GET /library/changes': () => json({ items: [{ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: head }], removed: [], now: Date.now() }),
+      'PUT /library/Chair.hew': (_p, init) => {
+        const { base_revision } = JSON.parse(String(init.body)) as { base_revision?: string }
+        if (base_revision !== head) throw new StaleSaveError('stale', head, null, 'Chloe Collins', null)
+        head = 'r3'
+        return json({ file_name: 'Chair.hew', size: 1, mtime_ms: 3, revision: head })
+      },
+    })
+    await store.list()
+    // Library ▸ Edit: read the bytes, then bind the edit at their revision.
+    await store.read('Chair.hew')
+    await syncEditRegistration(store, null, 'Chair.hew', store.revisionRead!('Chair.hew') ?? undefined)
+    const off = store.subscribe(() => {})
+    // A colleague saves; this tab's poll sees it.
+    head = 'r2'
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    // The edit's save re-reads the item (App merges its metadata) before writing.
+    await store.read('Chair.hew')
+
+    const err = await store.write('Chair.hew', bytesOf('mine')).catch((e: unknown) => e)
+    expect((err as Error).message).toBe('Chloe Collins changed this item since you opened the Library.')
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => (c.body as { base_revision?: string }).base_revision)).toEqual(['r1'])
+    off()
+  })
+
+  it("advances an edit's base to the revision its own save wrote", async () => {
+    const { store, calls } = harness({
+      'GET /library': () => json([{ file_name: 'Chair.hew', size: 1, mtime_ms: 1, revision: 'r1' }]),
+      'GET /library/Chair.hew': () => item('r1'),
+      'PUT /library/Chair.hew': () => json({ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r2' }),
     })
     await store.list()
     await store.read('Chair.hew')
-    await store.registerEdit!('Chair.hew')
-    rev = 'r2'
-    await store.list()
+    await syncEditRegistration(store, null, 'Chair.hew', store.revisionRead!('Chair.hew') ?? undefined)
 
     await store.write('Chair.hew', bytesOf('x'))
     await store.write('Chair.hew', bytesOf('y'))
 
-    expect(calls.filter((c) => c.method === 'PUT').map((c) => (c.body as { base_revision: string }).base_revision)).toEqual([
-      'r1',
-      'r3',
-    ])
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => (c.body as { base_revision?: string }).base_revision)).toEqual(['r1', 'r2'])
+  })
+
+  it('sends a write again with the same upload while the item is busy', async () => {
+    vi.useFakeTimers()
+    let busy = true
+    const { store, calls, upload } = harness({
+      'PUT /library/Chair.hew': () => {
+        if (busy) {
+          busy = false
+          throw new BusyError('busy')
+        }
+        return json({ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r1' }, 201)
+      },
+    })
+    const pending = store.write('Chair.hew', bytesOf('x'))
+    await vi.advanceTimersByTimeAsync(WRITE_RETRY_BACKOFF_MS)
+    await pending
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2)
+    expect(upload).toHaveBeenCalledOnce()
   })
 
   it('removes an item, and an item already gone is removed', async () => {
@@ -205,25 +260,34 @@ describe('LocusLibraryStore', () => {
       vi.useFakeTimers()
     })
 
-    it('notifies on a polled change, and stops polling once unsubscribed', async () => {
+    it('polls from just before the listing, notifies on a change, and stops once unsubscribed', async () => {
+      vi.setSystemTime(100_000)
       let changes: unknown = { items: [], removed: [], now: 1000 }
-      const { store, calls } = harness({
+      const { store, calls, unprompted } = harness({
         'GET /library': () => json([{ file_name: 'Chair.hew', size: 1, mtime_ms: 1, revision: 'r1' }]),
         'GET /library/changes': () => json(changes),
       })
-      await store.list()
       const notified = vi.fn()
       const off = store.subscribe(notified)
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      // Nothing listed yet: nothing to compare a change with, so no poll.
+      expect(calls).toEqual([])
+      await store.list()
       await vi.advanceTimersByTimeAsync(0)
-      expect(notified).not.toHaveBeenCalled()
+      expect(calls.map((c) => c.path)).toEqual(['/library'])
 
-      changes = { items: [{ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r2' }], removed: [], now: 2000 }
+      changes = { items: [{ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r2' }], removed: [], now: 140_000 }
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(notified).toHaveBeenCalledTimes(1)
+      // The poll's answer is what the next read builds on.
+      changes = { items: [{ file_name: 'Chair.hew', size: 1, mtime_ms: 2, revision: 'r2' }], removed: [], now: 170_000 }
       await vi.advanceTimersByTimeAsync(POLL_MS)
       expect(notified).toHaveBeenCalledTimes(1)
       expect(calls.filter((c) => c.path.startsWith('/library/changes')).map((c) => c.path)).toEqual([
-        '/library/changes?since=0',
-        '/library/changes?since=1000',
+        `/library/changes?since=${130_000 - SINCE_MARGIN_MS}`,
+        '/library/changes?since=140000',
       ])
+      expect(unprompted).toEqual(calls.filter((c) => c.path.startsWith('/library/changes')).map((c) => c.path))
 
       off()
       const polled = calls.length
@@ -248,6 +312,32 @@ describe('LocusLibraryStore', () => {
       window.dispatchEvent(new Event('focus'))
       await vi.advanceTimersByTimeAsync(0)
       expect(notified).toHaveBeenCalledTimes(1)
+      off()
+    })
+
+    it('stops polling quietly when signed out, until a request the person made succeeds', async () => {
+      let signedIn = false
+      const { store, calls } = harness({
+        'GET /library': () => json([]),
+        'GET /library/changes': () => {
+          if (!signedIn) throw new SignInRequiredError()
+          return json({ items: [], removed: [], now: Date.now() })
+        },
+      })
+      await store.list()
+      const off = store.subscribe(() => {})
+      const polls = (): number => calls.filter((c) => c.path.startsWith('/library/changes')).length
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(polls()).toBe(1)
+      await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+      window.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(polls()).toBe(1)
+
+      signedIn = true
+      await store.list()
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(polls()).toBe(2)
       off()
     })
   })
