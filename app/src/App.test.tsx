@@ -6505,6 +6505,42 @@ describe('App — Locus links, recents and recovery', () => {
     expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]?.handle).toEqual(handle)
   })
 
+  it('a recovered Locus document whose file moved on gets the stale dialog on Save', async () => {
+    const meta = { version: 1 as const, savedAt: Date.now(), name: 'House.hew', path: null }
+    recoveryState.listings = [{ slot: 'web', meta }]
+    recoveryState.claim.mockResolvedValue({ bytes: new Uint8Array([1]), meta: { ...meta, format: 'hew', locus: handle }, source: null })
+    await renderAndLoad()
+    const offer = await screen.findByRole('dialog', { name: /recover unsaved document/i })
+    await act(async () => {
+      fireEvent.click(within(offer).getByRole('button', { name: /^recover/i }))
+    })
+    await waitFor(() => expect(document.title).toContain('House'))
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new StaleSaveError('The file has moved on.', 'r5', null, 'Chloe Collins', null))
+    triggerSave()
+    expect(await screen.findByText('Chloe Collins saved this model since you opened it.')).toBeInTheDocument()
+    expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]?.handle).toEqual(handle)
+  })
+
+  it('a link that arrives while an open is under way is followed once it ends', async () => {
+    let finish: (pick: OpenPick | null) => void = () => {}
+    fakeFileHost.openNode
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce({ kind: 'hew', name: 'Shed.hew', bytes: new Uint8Array([8]), handle: { ...handle, nodeId: 'n2' } })
+    history.replaceState(null, '', '/#open=n1')
+    await renderAndLoad()
+    await waitFor(() => expect(fakeFileHost.openNode).toHaveBeenCalledOnce())
+    await act(async () => {
+      history.replaceState(null, '', '/#open=n2')
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(fakeFileHost.openNode).toHaveBeenCalledOnce()
+    await act(async () => {
+      finish(null)
+    })
+    await waitFor(() => expect(fakeFileHost.openNode).toHaveBeenLastCalledWith('n2'))
+    expect(await screen.findByText('Shed.hew')).toBeInTheDocument()
+  })
+
   it('autosave records the Locus binding beside the snapshot', async () => {
     history.replaceState(null, '', '/#open=n1')
     await renderAndLoad()

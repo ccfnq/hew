@@ -275,6 +275,9 @@ import { TOOLS, isToolAction, toolLabel, usableTool, type ToolName } from './too
  *  drives fake timers by this exact value rather than hardcoding it). */
 export const AUTOSAVE_INTERVAL_MS = 12000
 
+/** How often a Locus link that arrived during an open checks whether the open has ended. */
+const LOCUS_LINK_RETRY_MS = 250
+
 /** Operands drawn with at least this many triangles get the busy card
  *  before a boolean: a dense scan takes seconds to combine. */
 export const LARGE_BOOLEAN_TRIANGLES = 100_000
@@ -8240,8 +8243,23 @@ export default function App() {
   // unsaved, so the link then goes through the unsaved-changes prompt rather
   // than over it. A link put in the address later is followed as it arrives.
   // Either way the fragment is taken out, so a reload does not follow it again.
+  // A link that arrives while an open is under way waits for it to end (the
+  // newest such link wins).
   const pendingLocusLinkRef = useRef<BootEntry | null>(null)
+  const followLocusLinkRef = useRef<(link: BootEntry) => Promise<void>>(async () => {})
+  const followPendingLocusLink = useCallback((): boolean => {
+    const link = pendingLocusLinkRef.current
+    if (link === null) return false
+    pendingLocusLinkRef.current = null
+    void followLocusLinkRef.current(link)
+    return true
+  }, [])
   const followLocusLink = useCallback(async (link: BootEntry): Promise<void> => {
+    if (openInFlightRef.current || skpOpenStepsRef.current) {
+      pendingLocusLinkRef.current = link
+      window.setTimeout(followPendingLocusLink, LOCUS_LINK_RETRY_MS)
+      return
+    }
     if (link.kind === 'open') {
       await openLocusNode(link.nodeId)
       return
@@ -8251,16 +8269,8 @@ export default function App() {
     if (!isPristineDocument(docSessionRef.current, scene) && !(await newDocument())) return
     setWelcomeOpen(false)
     fileHostRef.current.startIn?.({ folderId: link.folderId, parentId: link.parentId })
-  }, [openLocusNode, newDocument])
-  const followLocusLinkRef = useRef(followLocusLink)
+  }, [openLocusNode, newDocument, followPendingLocusLink])
   useEffect(() => { followLocusLinkRef.current = followLocusLink }, [followLocusLink])
-  const followPendingLocusLink = useCallback((): boolean => {
-    const link = pendingLocusLinkRef.current
-    if (link === null) return false
-    pendingLocusLinkRef.current = null
-    void followLocusLinkRef.current(link)
-    return true
-  }, [])
   useEffect(() => {
     if (recoveryPrompt === null) followPendingLocusLink()
   }, [recoveryPrompt, followPendingLocusLink])
