@@ -11,6 +11,7 @@
  * - `NameTakenError` (409 `name_taken`), `BusyError` (409 `busy`, retryable
  *   after a short wait).
  * - `ForbiddenError` (403): its message is Locus's own sentence.
+ * - `RateLimitedError` (429): retryable after its `retryAfter` seconds.
  * - `UnavailableError` (502, 503, 504): Locus or its storage could not be
  *   reached. An upload id stays valid, so the write is retried with the same
  *   id rather than re-uploading.
@@ -34,6 +35,16 @@ const POPUP_FEATURES = 'popup=yes,width=480,height=640'
 /* oxlint-enable lingui/no-unlocalized-strings */
 /** How often a pending sign-in checks whether its popup was closed. */
 const POPUP_POLL_MS = 500
+/** How long a sign-in popup may stay open before the wait gives up. */
+export const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000
+
+/** The wait before re-sending a part after a network error or a 5xx. */
+export const PART_RETRY_BACKOFF_MS = 1000
+/** How many times one part waits out a 429 before the upload gives up. */
+export const PART_THROTTLE_WAITS = 5
+/** The Retry-After assumed when a 429 names none, and the most ever waited, in seconds. */
+const RETRY_AFTER_DEFAULT_S = 5
+const RETRY_AFTER_MAX_S = 60
 
 /** A refusal or failure answered by Locus (or the host in front of it). */
 export class LocusRequestError extends Error {
@@ -96,6 +107,26 @@ export class UnavailableError extends LocusRequestError {
   }
 }
 
+/** Locus is throttling this user; the same request may be sent again after `retryAfter` seconds. */
+export class RateLimitedError extends LocusRequestError {
+  /** Seconds to wait, from Retry-After (at most `RETRY_AFTER_MAX_S`). */
+  readonly retryAfter: number
+  constructor(message: string, retryAfter: number) {
+    super(429, message)
+    this.name = 'RateLimitedError'
+    this.retryAfter = retryAfter
+  }
+}
+
+/** Retry-After as seconds: delta-seconds or an HTTP date, defaulted and capped. */
+function retryAfterSeconds(header: string | null): number {
+  if (header === null || header.trim() === '') return RETRY_AFTER_DEFAULT_S
+  const trimmed = header.trim()
+  const seconds = /^\d+$/.test(trimmed) ? Number(trimmed) : (Date.parse(trimmed) - Date.now()) / 1000
+  if (!Number.isFinite(seconds)) return RETRY_AFTER_DEFAULT_S
+  return Math.min(RETRY_AFTER_MAX_S, Math.max(0, Math.ceil(seconds)))
+}
+
 /** The user is signed out and the sign-in popup was blocked or closed. Sign in
  *  again from a user gesture with `signInToLocus`. */
 export class SignInRequiredError extends Error {
@@ -107,17 +138,24 @@ export class SignInRequiredError extends Error {
 }
 
 let pendingSignIn: Promise<void> | null = null
+/** Counts completed sign-ins, so a 401 to a request sent before the latest
+ *  one is retried on the new session instead of opening another popup. */
+let signInGeneration = 0
 
 /**
  * Opens the sign-in popup and resolves once it reports success. Concurrent
  * callers share one popup. Rejects with `SignInRequiredError` when the
- * browser blocks the popup (it was not opened from a user gesture) or the
- * user closes it without signing in.
+ * browser blocks the popup (it was not opened from a user gesture), the
+ * user closes it without signing in, or `SIGN_IN_TIMEOUT_MS` passes.
  */
 export function signInToLocus(): Promise<void> {
-  pendingSignIn ??= openSignInPopup().finally(() => {
-    pendingSignIn = null
-  })
+  pendingSignIn ??= openSignInPopup()
+    .then(() => {
+      signInGeneration++
+    })
+    .finally(() => {
+      pendingSignIn = null
+    })
   return pendingSignIn
 }
 
@@ -131,6 +169,7 @@ function openSignInPopup(): Promise<void> {
     const finish = (signedIn: boolean): void => {
       window.removeEventListener('message', onMessage)
       clearInterval(poll)
+      clearTimeout(timeout)
       if (signedIn) resolve()
       else reject(new SignInRequiredError())
     }
@@ -148,20 +187,27 @@ function openSignInPopup(): Promise<void> {
       if (seenClosed) finish(false)
       else seenClosed = popup.closed
     }, POPUP_POLL_MS)
+    const timeout = setTimeout(() => finish(false), SIGN_IN_TIMEOUT_MS)
     window.addEventListener('message', onMessage)
   })
 }
 
 /**
  * Fetches `LOCUS_API_PREFIX + path` with the session cookie. A 401 signs in
- * through the popup and retries once; any other non-2xx answer is thrown as
- * one of this module's errors. The request is not retried for anything else.
+ * through the popup (unless a sign-in already finished since the request
+ * was sent) and retries once; any other non-2xx answer is thrown as one of
+ * this module's errors. The request is not retried for anything else.
  */
 export async function locusFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const send = (): Promise<Response> => fetch(LOCUS_API_PREFIX + path, { credentials: 'same-origin', ...init })
+  if (!path.startsWith('/')) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
+    throw new TypeError(`A Locus API path must start with "/": ${path}`)
+  }
+  const send = (): Promise<Response> => fetch(LOCUS_API_PREFIX + path, { ...init, credentials: 'same-origin' })
+  const sentAt = signInGeneration
   let res = await send()
   if (res.status === 401) {
-    await signInToLocus()
+    if (signInGeneration === sentAt) await signInToLocus()
     res = await send()
     if (res.status === 401) throw new SignInRequiredError()
   }
@@ -199,6 +245,8 @@ async function refusal(res: Response): Promise<LocusRequestError> {
     if (body.error === 'busy') return new BusyError(message)
   }
   if (res.status === 403) return new ForbiddenError(message)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name
+  if (res.status === 429) return new RateLimitedError(message, retryAfterSeconds(res.headers.get('Retry-After')))
   if (res.status === 502 || res.status === 503 || res.status === 504) return new UnavailableError(res.status, message)
   return new LocusRequestError(res.status, message)
 }
@@ -208,17 +256,29 @@ function isTransient(err: unknown): boolean {
   return err instanceof TypeError || (err instanceof LocusRequestError && err.status >= 500)
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 /**
  * Uploads a model's bytes and returns the upload id a save names. The parts
- * go one after another, each retried once on a network error or 5xx.
+ * go one after another. A part is re-sent once, `PART_RETRY_BACKOFF_MS`
+ * later, after a network error or 5xx, and waits out up to
+ * `PART_THROTTLE_WAITS` 429s for their Retry-After.
  */
 export async function uploadModel(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<string> {
+  if (bytes.byteLength === 0) {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error: a saved model is never empty
+    throw new RangeError(`Cannot upload ${name}: the model is empty`)
+  }
   const created = await locusFetch('/uploads', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ name, size: bytes.byteLength }),
   })
-  const { id } = (await created.json()) as { id: string }
+  const { id } = (await created.json()) as { id?: unknown }
+  if (typeof id !== 'string' || id === '') {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
+    throw new LocusRequestError(created.status, 'Locus answered the upload without an id')
+  }
 
   const parts = Math.ceil(bytes.byteLength / UPLOAD_PART_BYTES)
   for (let n = 0; n < parts; n++) {
@@ -229,11 +289,23 @@ export async function uploadModel(bytes: Uint8Array<ArrayBuffer>, name: string):
         headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
         body: part,
       })
-    try {
-      await put()
-    } catch (err) {
-      if (!isTransient(err)) throw err
-      await put()
+    let retried = false
+    let throttleWaits = 0
+    for (;;) {
+      try {
+        await put()
+        break
+      } catch (err) {
+        if (err instanceof RateLimitedError && throttleWaits < PART_THROTTLE_WAITS) {
+          throttleWaits++
+          await sleep(err.retryAfter * 1000)
+        } else if (isTransient(err) && !retried) {
+          retried = true
+          await sleep(PART_RETRY_BACKOFF_MS)
+        } else {
+          throw err
+        }
+      }
     }
   }
   return id
