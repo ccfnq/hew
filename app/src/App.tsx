@@ -1329,15 +1329,18 @@ export default function App() {
   // instead of an ordinary file save. `ref` is the document's own file ref;
   // a binding whose ref is no longer the current one (New, an import, Save
   // As) is stale and ignored. Mirrored in state for the window title.
-  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef }
+  // `revision` is the Locus Library revision the edit's bytes were opened at.
+  type LibraryEditBinding = { fileName: string; id: string; name: string; ref: FileRef; revision?: string }
   const libraryEditRef = useRef<LibraryEditBinding | null>(null)
   // `bindLibraryItemForPath`, defined below the open paths that call it.
   const bindLibraryItemRef = useRef<(path: string, bytes: Uint8Array, ref: FileRef, announce: boolean) => Promise<void>>(async () => {})
   // Counts document loads, so an answer that lands after another load is dropped.
   const loadSeqRef = useRef(0)
   const [libraryEdit, setLibraryEditState] = useState<LibraryEditBinding | null>(null)
-  // Desktop: tell the shell which item this window edits, so a source update skips it.
-  useLibraryEditRegistration(isTauri && libraryEdit !== null ? libraryEdit.fileName : null)
+  // Tell the store which item this window edits: the desktop shell, so a
+  // source update skips it; the Locus Library, so its saves build on the
+  // revision the edit opened.
+  useLibraryEditRegistration(libraryEdit?.fileName ?? null, libraryEdit?.revision)
   // Web: releases the Web Lock that keeps a second tab off the same item.
   const libraryEditLockRef = useRef<(() => void) | null>(null)
   // Web: this tab was opened by Library ▸ Edit (`?libraryEdit=`), so it must
@@ -6550,8 +6553,10 @@ export default function App() {
         release = got
       }
       let bytes: Uint8Array
+      let revision: string | undefined
       try {
         bytes = await libraryStore().read(fileName)
+        revision = libraryStore().revisionRead?.(fileName) ?? undefined
       } catch (err) {
         release?.()
         handleToast(t`Couldn't read library item: ${ph({ reason: err instanceof Error ? err.message : String(err) })}`)
@@ -6581,7 +6586,7 @@ export default function App() {
       const openedRef: FileRef = { name, format: 'hew', handle: null }
       setDocSession(afterOpen(openedRef, Date.now()))
       // After the load, which clears any earlier binding (and its lock).
-      setLibraryEdit({ fileName, id: item.meta.id, name: item.displayName, ref: openedRef })
+      setLibraryEdit({ fileName, id: item.meta.id, name: item.displayName, ref: openedRef, revision })
       libraryEditLockRef.current = release
       const itemName = item.displayName
       handleToast(t`Editing "${itemName}" from the Library. Saving updates the Library.`)

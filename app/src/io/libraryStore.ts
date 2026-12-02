@@ -82,9 +82,16 @@ export interface LibraryStore {
   subscribeSources(listener: () => void): () => void
   /** Item names currently open for editing in any window/tab. */
   editingNames(): Promise<string[]>
-  /** Desktop only: register / drop this window's open-for-editing item. */
-  registerEdit?(name: string): Promise<void>
+  /** Register / drop this window's open-for-editing item: the desktop shell's
+   * registry, or (the Locus Library) the item's write base. `revision` is the
+   * one `revisionRead` gave for the bytes the edit opened; saves of the item
+   * build on it, so a newer revision saved meanwhile is refused, never
+   * written over. */
+  registerEdit?(name: string, revision?: string): Promise<void>
   unregisterEdit?(name: string): Promise<void>
+  /** Locus Library only: the revision of the bytes `read` last returned for
+   * `fileName`, or null when it has not read them. */
+  revisionRead?(fileName: string): string | null
   /** Subscribe to library-folder location changes (Settings, other
    * windows). Returns an unsubscribe. */
   subscribe(listener: () => void): () => void
