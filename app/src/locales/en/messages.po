@@ -1048,6 +1048,10 @@ msgstr "{rest, plural, one {The other one is a panel, a sheet, or an open shape,
 msgid "{rounded} m"
 msgstr "{rounded} m"
 
+#: src/io/locusLibraryStore.ts
+msgid "{savedBy} changed this item since you opened the Library."
+msgstr "{savedBy} changed this item since you opened the Library."
+
 #: src/print/usePrintController.ts
 msgid "{sceneCount, plural, one {# Scene} other {# Scenes}}"
 msgstr "{sceneCount, plural, one {# Scene} other {# Scenes}}"
@@ -2832,6 +2836,10 @@ msgstr "Collection: {collection}"
 #: src/panels/LibraryDialog.tsx
 msgid "Collections"
 msgstr "Collections"
+
+#: src/io/locusLibraryStore.ts
+msgid "Collins Library"
+msgstr "Collins Library"
 
 #: src/library/libraryModel.ts
 msgid "color"
@@ -10374,6 +10382,10 @@ msgstr "Sign in to Locus to continue"
 msgid "Sign in to Locus to see its folders."
 msgstr "Sign in to Locus to see its folders."
 
+#: src/io/locusLibraryStore.ts
+msgid "Sign in to Locus to use the Collins Library."
+msgstr "Sign in to Locus to use the Collins Library."
+
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
 #: src/panels/ObjectInfoPanel.tsx
@@ -10606,6 +10618,10 @@ msgstr "Some of the faces that material swap touched have since been reshaped, s
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
 msgstr "Some parts of this model were simplified in the SketchUp file:"
+
+#: src/io/locusLibraryStore.ts
+msgid "Someone changed this item since you opened the Library."
+msgstr "Someone changed this item since you opened the Library."
 
 #: src/App.tsx
 msgid "Someone else is saving this model — try again in a moment."
@@ -11456,6 +11472,10 @@ msgstr "The intuitive, Open Source, cross-platform, solids-first 3D modeler."
 #: src/library/sourceMessages.ts
 msgid "The item was updated, but Hew could not remove the old copy. Delete the old copy from your Library by hand."
 msgstr "The item was updated, but Hew could not remove the old copy. Delete the old copy from your Library by hand."
+
+#: src/io/locusLibraryStore.ts
+msgid "The Library already has an item of this name."
+msgstr "The Library already has an item of this name."
 
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "The Library copy and this part have both changed or can’t be compared. Replacing it will lose the Library’s version."

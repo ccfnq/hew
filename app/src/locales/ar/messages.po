@@ -1019,6 +1019,10 @@ msgstr "{rest, plural, zero {البقية وعددها # ألواح وصفائح
 msgid "{rounded} m"
 msgstr "{rounded} m"
 
+#: src/io/locusLibraryStore.ts
+msgid "{savedBy} changed this item since you opened the Library."
+msgstr ""
+
 #: src/print/usePrintController.ts
 msgid "{sceneCount, plural, one {# Scene} other {# Scenes}}"
 msgstr "{sceneCount, plural, zero {# مشاهد} one {# مشهد} two {مشهدان} few {# مشاهد} many {# مشهدًا} other {# مشهد}}"
@@ -2785,6 +2789,10 @@ msgstr "المجموعة: {collection}"
 #: src/panels/LibraryDialog.tsx
 msgid "Collections"
 msgstr "مجموعات"
+
+#: src/io/locusLibraryStore.ts
+msgid "Collins Library"
+msgstr ""
 
 #: src/library/libraryModel.ts
 msgid "color"
@@ -10253,6 +10261,10 @@ msgstr ""
 msgid "Sign in to Locus to see its folders."
 msgstr ""
 
+#: src/io/locusLibraryStore.ts
+msgid "Sign in to Locus to use the Collins Library."
+msgstr ""
+
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
 #: src/panels/ObjectInfoPanel.tsx
@@ -10458,6 +10470,10 @@ msgstr "بعض الأوجه التي لمسها تبديل المادة تم ت�
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
 msgstr "تم تبسيط بعض أجزاء هذا النموذج في ملف SketchUp:"
+
+#: src/io/locusLibraryStore.ts
+msgid "Someone changed this item since you opened the Library."
+msgstr ""
 
 #: src/App.tsx
 msgid "Someone else is saving this model — try again in a moment."
@@ -11308,6 +11324,10 @@ msgstr "محرر النمذجة ثلاثية الأبعاد البديهي، و�
 #: src/library/sourceMessages.ts
 msgid "The item was updated, but Hew could not remove the old copy. Delete the old copy from your Library by hand."
 msgstr "تم تحديث العنصر، لكن تعذّر على Hew إزالة النسخة القديمة. احذف النسخة القديمة من مكتبتك يدويًا."
+
+#: src/io/locusLibraryStore.ts
+msgid "The Library already has an item of this name."
+msgstr ""
 
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "The Library copy and this part have both changed or can’t be compared. Replacing it will lose the Library’s version."

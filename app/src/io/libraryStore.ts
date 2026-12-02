@@ -7,6 +7,7 @@
 import { t } from '@lingui/core/macro'
 import type { LibraryFileEntry } from '../library/types'
 import { isTauri } from './fileHost'
+import { makeLocusLibraryStore } from './locusLibraryStore'
 
 /** Storage for the library folder. File names are relative names inside
  * the folder — either bare (a legacy flat item) or one category subfolder
@@ -123,8 +124,10 @@ export function unavailableLibraryStore(reason: string): LibraryStore {
  * pattern as the Tauri branch below. A browser without origin-private
  * storage gets the honest unavailable store instead. `capabilities()` is
  * answered synchronously from feature detection — it must not wait on the
- * lazy import. */
-function makeWebFacade(): LibraryStore {
+ * lazy import. A build with `VITE_HEW_LOCUS=1` gets the Collins Library in
+ * Locus instead (`locusLibraryStore.ts`). */
+export function makeWebFacade(): LibraryStore {
+  if (import.meta.env.VITE_HEW_LOCUS === '1') return makeLocusLibraryStore()
   const supported =
     typeof navigator !== 'undefined' &&
     typeof navigator.storage !== 'undefined' &&

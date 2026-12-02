@@ -158,6 +158,7 @@ import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
 import { SignInDialog } from './locus/SignInDialog'
 import { signInWaiters } from './locus/signInWaiters'
+import { setLocusLibrarySignIn } from './io/locusLibraryStore'
 import { LocusPickerDialog } from './locus/LocusPickerDialog'
 import { LocusNameDialog } from './locus/LocusNameDialog'
 import { pickerRequests } from './locus/pickerRequests'
@@ -1252,9 +1253,10 @@ export default function App() {
   }, [])
   // Bytes of a fresh blank scene, captured once after kernel load, used for New.
   const blankBytesRef = useRef<Uint8Array | null>(null)
-  // The "Sign in to Locus" prompt the Locus host waits on.
+  // The "Sign in to Locus" prompt the Locus host and the Collins Library wait on.
   const [locusSignInOpen, setLocusSignInOpen] = useState(false)
   const locusSignInRef = useRef(signInWaiters(setLocusSignInOpen))
+  useEffect(() => setLocusLibrarySignIn(locusSignInRef.current.request), [])
   // The Locus picker the Locus host's Open and Save As wait on; null = closed.
   const [locusPick, setLocusPick] = useState<LocusPickOptions | null>(null)
   const locusPickerRef = useRef(pickerRequests(setLocusPick))
