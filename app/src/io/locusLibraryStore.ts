@@ -169,6 +169,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
   let polling: Promise<void> | null = null
 
   async function pollOnce(): Promise<void> {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- API path
     const res = await fetchLocus(`/library/changes?since=${since}`, { headers: { Accept: 'application/json' } })
     const answer = (await res.json()) as { items?: ListedItem[]; removed?: string[]; now?: number }
     const known = seen
