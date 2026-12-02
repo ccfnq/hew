@@ -115,4 +115,16 @@ describe('normalizeRecoveryMeta', () => {
     const meta = { version: 1 as const, savedAt: 42, name: 'x.skp', path: '/p/x.skp', format: 'skp2026' }
     expect(normalizeRecoveryMeta(meta)).toEqual(meta)
   })
+
+  it('keeps a Locus binding, as an object, through a JSON round trip', () => {
+    const locus = { kind: 'locus' as const, nodeId: 'n1', folderId: 'f1', parentId: null, revision: 'r1' }
+    const meta = { version: 1 as const, savedAt: 5, name: 'House.hew', path: null, format: 'hew', locus }
+    expect(normalizeRecoveryMeta(JSON.parse(JSON.stringify(meta))).locus).toEqual(locus)
+  })
+
+  it('drops a Locus binding that is not one', () => {
+    const meta = { version: 1 as const, savedAt: 5, name: 'House.hew', path: null, format: 'hew' }
+    expect('locus' in normalizeRecoveryMeta({ ...meta, locus: 'n1' } as never)).toBe(false)
+    expect('locus' in normalizeRecoveryMeta({ ...meta, locus: { kind: 'locus', nodeId: 'n1' } } as never)).toBe(false)
+  })
 })

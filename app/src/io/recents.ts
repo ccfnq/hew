@@ -27,6 +27,7 @@
  */
 
 import type { DocFormat } from './fileHost'
+import type { LocusHandle } from './locusHandle'
 
 const DB_NAME = 'hew-recents'
 const STORE_NAME = 'recents'
@@ -86,6 +87,9 @@ export interface RecentEntry {
    *  `'hew'`; a `.skp` open records its container so a re-open from the
    *  shelf takes the open-skp path instead of loading the bytes as `.hew`. */
   format?: DocFormat
+  /** The Locus file this was opened from: a re-open reads its current
+   *  revision from Locus and stays bound to it. Absent for a local file. */
+  locus?: LocusHandle
 }
 
 /** The slice of a `RecentEntry` the eviction rule needs — id, freshness,
@@ -238,6 +242,7 @@ export async function recordRecent(
   partCount?: number,
   thumbnail?: string,
   format: DocFormat = 'hew',
+  locus?: LocusHandle,
 ): Promise<void> {
   if (idb === undefined) return
   if (bytes.byteLength > MAX_TOTAL_BYTES) return
@@ -256,6 +261,8 @@ export async function recordRecent(
       const resolvedThumbnail = thumbnail ?? dup?.thumbnail
       if (resolvedThumbnail !== undefined) incoming.thumbnail = resolvedThumbnail
       if (format !== 'hew') incoming.format = format
+      const resolvedLocus = locus ?? dup?.locus
+      if (resolvedLocus !== undefined) incoming.locus = resolvedLocus
       // Exclude the matched row from `existing` before building metas — it's
       // superseded by `incoming` (same `id`), and leaving it in would double-
       // count its bytes in the size-cap math below and risk `selectEvictions`
