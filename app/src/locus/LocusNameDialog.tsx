@@ -1,8 +1,8 @@
 /**
  * LocusNameDialog — the first Save of a model a Locus `#new=` link started:
- * the folder is the link's, so only the name is asked for. "Choose another
- * folder…" hands the same save to the Locus picker. Escape cancels, Enter
- * saves; styled like the picker.
+ * the folder is the link's, so only the name is asked for, by the picker's
+ * own name field and rule. "Choose another folder…" hands the same save to
+ * the Locus picker. Escape cancels, Enter saves.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import type { LocusFolderLevel } from './bootEntry'
 import { stripKnownExtension } from '../io/docFormat'
 import { isComposingKey } from '../input/keyboard'
 import { CANCEL_BUTTON_STYLE, CONFIRM_BUTTON_STYLE, DIALOG_STYLE, HEADING_STYLE, OVERLAY_STYLE } from '../panels/ConfirmDialog'
+import { LocusNameField, saveExtension, savedName } from './LocusPickerDialog'
 
 interface LocusNameDialogProps {
   at: LocusFolderLevel
@@ -19,30 +20,6 @@ interface LocusNameDialogProps {
   onChoose: (result: LocusPickResult) => void
   onBrowse: () => void
   onCancel: () => void
-}
-
-const FIELD_STYLE: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '6px',
-  padding: '4px 8px',
-  background: 'var(--surface-input, #444)',
-  border: '1px solid var(--border-strong, transparent)',
-  borderRadius: 'var(--radius-control, 4px)',
-  color: 'var(--text-tertiary, #ccc)',
-  fontSize: 'var(--font-size-menu-item, 13px)',
-}
-
-const INPUT_STYLE: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  background: 'transparent',
-  border: 'none',
-  outline: 'none',
-  color: 'var(--text-primary, #eee)',
-  fontSize: 'var(--font-size-menu-item, 13px)',
-  fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
-  padding: '2px 0',
 }
 
 const FOOTER_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: '10px', marginTop: '16px' }
@@ -53,10 +30,10 @@ const CONFIRM_DISABLED_STYLE: React.CSSProperties = { ...CONFIRM_BUTTON_STYLE, o
 
 export function LocusNameDialog({ at, suggestedName, onChoose, onBrowse, onCancel }: LocusNameDialogProps) {
   const { t } = useLingui()
-  const extension = /\.skp$/i.test(suggestedName ?? '') ? '.skp' : '.hew'
+  const extension = saveExtension(suggestedName)
   const [name, setName] = useState(() => stripKnownExtension(suggestedName ?? ''))
   const nameRef = useRef<HTMLInputElement>(null)
-  const stem = stripKnownExtension(name.trim())
+  const fileName = savedName(name, extension)
 
   useEffect(() => {
     nameRef.current?.focus()
@@ -64,7 +41,7 @@ export function LocusNameDialog({ at, suggestedName, onChoose, onBrowse, onCance
   }, [])
 
   const save = (): void => {
-    if (stem !== '') onChoose({ folderId: at.folderId, parentId: at.parentId, name: stem + extension })
+    if (fileName !== null) onChoose({ folderId: at.folderId, parentId: at.parentId, name: fileName })
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -91,16 +68,7 @@ export function LocusNameDialog({ at, suggestedName, onChoose, onBrowse, onCance
         aria-label={heading}
       >
         <div style={HEADING_STYLE}>{heading}</div>
-        <label style={FIELD_STYLE}>
-          <input
-            ref={nameRef}
-            style={INPUT_STYLE}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-label={t`Name`}
-          />
-          <span>{extension}</span>
-        </label>
+        <LocusNameField inputRef={nameRef} value={name} onChange={setName} extension={extension} />
         <div style={FOOTER_STYLE}>
           <button type="button" style={BROWSE_STYLE} onClick={onBrowse}>
             <Trans>Choose another folder…</Trans>
@@ -110,9 +78,9 @@ export function LocusNameDialog({ at, suggestedName, onChoose, onBrowse, onCance
           </button>
           <button
             type="button"
-            style={stem === '' ? CONFIRM_DISABLED_STYLE : CONFIRM_BUTTON_STYLE}
-            disabled={stem === ''}
-            title={stem === '' ? t`Name the model` : undefined}
+            style={fileName === null ? CONFIRM_DISABLED_STYLE : CONFIRM_BUTTON_STYLE}
+            disabled={fileName === null}
+            title={fileName === null ? t`Name the model` : undefined}
             onClick={save}
           >
             <Trans>Save</Trans>
