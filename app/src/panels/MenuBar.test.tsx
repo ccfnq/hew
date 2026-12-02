@@ -888,6 +888,31 @@ describe('MenuBar', () => {
     expect(screen.queryByLabelText('Search commands and help')).toBeNull()
   })
 
+  it('offers the source of a Locus build at the bottom of Help', () => {
+    vi.stubEnv('VITE_HEW_LOCUS', '1')
+    try {
+      render(<MenuBar {...defaultProps} />)
+      fireEvent.click(screen.getByRole('button', { name: /^help$/i }))
+      expect(screen.getByText('Source for this build:')).toBeInTheDocument()
+      const link = screen.getByRole('link', { name: 'github.com/ccfnq/hew' })
+      expect(link).toHaveAttribute('href', 'https://github.com/ccfnq/hew')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('has no source notice in a build without the Locus flag', () => {
+    vi.stubEnv('VITE_HEW_LOCUS', '')
+    try {
+      render(<MenuBar {...defaultProps} />)
+      fireEvent.click(screen.getByRole('button', { name: /^help$/i }))
+      expect(screen.queryByText('Source for this build:')).toBeNull()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('calls onOpenGuide when Help > Hew Help is mousedown-clicked', () => {
     const onOpenGuide = vi.fn()
     render(<MenuBar {...defaultProps} onOpenGuide={onOpenGuide} />)
