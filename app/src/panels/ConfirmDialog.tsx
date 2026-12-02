@@ -7,6 +7,9 @@
  * the Purge Unused preview.
  *
  * Escape cancels, same as RescaleConfirmDialog and StlUnitsDialog.
+ *
+ * The overlay, card, heading and button styles are exported for other modals
+ * built on the same look (the Locus picker).
  */
 
 import { useCallback, useEffect } from 'react'
@@ -29,7 +32,7 @@ interface ConfirmDialogProps {
   onCancel: () => void
 }
 
-const OVERLAY_STYLE: React.CSSProperties = {
+export const OVERLAY_STYLE: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
   background: 'var(--backdrop-dim, rgba(0,0,0,0.6))',
@@ -39,7 +42,7 @@ const OVERLAY_STYLE: React.CSSProperties = {
   zIndex: 2000,
 }
 
-const DIALOG_STYLE: React.CSSProperties = {
+export const DIALOG_STYLE: React.CSSProperties = {
   background: 'var(--surface-overlay, #2a2a2a)',
   border: '1px solid var(--border-strong, #4a4a4a)',
   borderRadius: 'var(--radius-control, 6px)',
@@ -51,7 +54,7 @@ const DIALOG_STYLE: React.CSSProperties = {
   color: 'var(--text-secondary, #ddd)',
 }
 
-const HEADING_STYLE: React.CSSProperties = {
+export const HEADING_STYLE: React.CSSProperties = {
   fontSize: '15px',
   fontWeight: 600,
   color: 'var(--text-primary, #eee)',
@@ -71,7 +74,7 @@ const BUTTON_ROW_STYLE: React.CSSProperties = {
   gap: '10px',
 }
 
-const CANCEL_BUTTON_STYLE: React.CSSProperties = {
+export const CANCEL_BUTTON_STYLE: React.CSSProperties = {
   padding: '6px 20px',
   background: 'var(--surface-input, #444)',
   color: 'var(--text-primary, #eee)',
@@ -82,7 +85,7 @@ const CANCEL_BUTTON_STYLE: React.CSSProperties = {
   cursor: 'pointer',
 }
 
-const CONFIRM_BUTTON_STYLE: React.CSSProperties = {
+export const CONFIRM_BUTTON_STYLE: React.CSSProperties = {
   padding: '6px 20px',
   background: 'var(--accent-base, #3a5e9e)',
   color: 'var(--accent-text-strong, #fff)',
