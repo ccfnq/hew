@@ -21,11 +21,10 @@ The fork keeps upstream's web shell and adds, behind the build flag
 - Locus links (`app/src/locus/bootEntry.ts`): `#open=<node>` opens that
   model, `#new=<folder>/<node>` starts one whose first Save goes there. Web
   recents and crash recovery keep a document bound to its Locus file. The
-  service worker never answers `/locus/` or `/__auth/`.
-
-Landing in later commits, behind the same flag:
-
-- a Locus-backed Library.
+  service worker never answers `/locus/` or `/__auth/`;
+- the shared Collins Library (`app/src/io/locusLibraryStore.ts`): the
+  Library panel lists, reads and writes Locus's Library folder. A write
+  someone else's overtook is refused, naming who saved it.
 
 A build without the flag is upstream's web app.
 

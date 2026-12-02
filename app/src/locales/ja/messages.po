@@ -1080,6 +1080,10 @@ msgstr ""
 msgid "{rounded} m"
 msgstr ""
 
+#: src/io/locusLibraryStore.ts
+msgid "{savedBy} changed this item since you opened the Library."
+msgstr ""
+
 #: src/print/usePrintController.ts
 msgid "{sceneCount, plural, one {# Scene} other {# Scenes}}"
 msgstr ""
@@ -2867,6 +2871,10 @@ msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Collections"
+msgstr ""
+
+#: src/io/locusLibraryStore.ts
+msgid "Collins Library"
 msgstr ""
 
 #: src/library/libraryModel.ts
@@ -10441,6 +10449,10 @@ msgstr ""
 msgid "Sign in to Locus to see its folders."
 msgstr ""
 
+#: src/io/locusLibraryStore.ts
+msgid "Sign in to Locus to use the Collins Library."
+msgstr ""
+
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
 #: src/panels/ObjectInfoPanel.tsx
@@ -10676,6 +10688,10 @@ msgstr ""
 
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
+msgstr ""
+
+#: src/io/locusLibraryStore.ts
+msgid "Someone changed this item since you opened the Library."
 msgstr ""
 
 #: src/App.tsx
@@ -11526,6 +11542,10 @@ msgstr ""
 
 #: src/library/sourceMessages.ts
 msgid "The item was updated, but Hew could not remove the old copy. Delete the old copy from your Library by hand."
+msgstr ""
+
+#: src/io/locusLibraryStore.ts
+msgid "The Library already has an item of this name."
 msgstr ""
 
 #: src/panels/SaveToLibraryPopover.tsx
