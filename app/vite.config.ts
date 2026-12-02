@@ -161,6 +161,9 @@ function stripPreviewRegistry(): Plugin {
           // <origin>/report/ the same way, and its admin pages sit behind
           // Cloudflare Access: a navigation there answered from the precache
           // shows this app instead of the Access login or the admin page.
+          // A Locus build's host serves Locus's API at /locus/ and its
+          // sign-in at /__auth/ the same way: a sign-in answered from the
+          // precache never signs in.
           runtimeCaching: [
             {
               urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/relay/'),
@@ -170,8 +173,12 @@ function stripPreviewRegistry(): Plugin {
               urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/report/'),
               handler: 'NetworkOnly',
             },
+            {
+              urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/(locus|__auth)(\/|$)/.test(url.pathname),
+              handler: 'NetworkOnly',
+            },
           ],
-          navigateFallbackDenylist: [/^\/relay(\/|$)/, /^\/report(\/|$)/],
+          navigateFallbackDenylist: [/^\/relay(\/|$)/, /^\/report(\/|$)/, /^\/(locus|__auth)(\/|$)/],
         },
 
         // Leave the service worker disabled in dev so `pnpm dev` is unaffected.
