@@ -13,12 +13,12 @@ The fork keeps upstream's web shell and adds, behind the build flag
 - a Locus file host (`app/src/io/locusFileHost.ts`): model documents live in
   Locus job folders, so Open, Save, Save As and Revert to Saved read and
   write there, with sign-in at the host. Exports, Import Image, bug reports
-  and Shop Mode use the browser's own files.
+  and Shop Mode use the browser's own files;
+- the Locus picker (`app/src/locus/LocusPickerDialog.tsx`), where Open
+  chooses a model file and Save As a folder and name.
 
 Landing in later commits, behind the same flag:
 
-- the Locus picker that chooses the file or folder (until then, Open and
-  Save As report that the picker is not available);
 - a Locus-backed Library;
 - Locus boot entries that open a given file or model on load.
 
