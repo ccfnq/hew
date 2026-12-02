@@ -141,8 +141,8 @@ describe('locusFetch', () => {
       json(
         {
           error: 'stale',
-          message: 'The file has moved on to revision 7 since it was opened.',
-          revision: 7,
+          message: 'The file has moved on to revision 0B7rev since it was opened.',
+          revision: '0B7rev',
           saved_at: '2026-12-02T10:15:00+10:00',
           saved_by: 'Pelham Collins',
           open_url: '/open?file=f1',
@@ -153,7 +153,7 @@ describe('locusFetch', () => {
     const err = await locusFetch('/files/f1/save', { method: 'POST' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(StaleSaveError)
     expect(err).toMatchObject({
-      revision: 7,
+      revision: '0B7rev',
       savedAt: '2026-12-02T10:15:00+10:00',
       savedBy: 'Pelham Collins',
       openUrl: '/open?file=f1',

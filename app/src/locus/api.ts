@@ -59,14 +59,15 @@ export class LocusRequestError extends Error {
 
 /** The file has a newer revision than the one this save started from. */
 export class StaleSaveError extends LocusRequestError {
-  readonly revision: number
+  /** The file's newer revision id. */
+  readonly revision: string
   /** ISO 8601 time of the newer revision, or null when Locus does not say. */
   readonly savedAt: string | null
   /** Who saved the newer revision, or null when Locus does not say. */
   readonly savedBy: string | null
   /** Where to open the newer revision, when Locus offers one. */
   readonly openUrl: string | null
-  constructor(message: string, revision: number, savedAt: string | null, savedBy: string | null, openUrl: string | null) {
+  constructor(message: string, revision: string, savedAt: string | null, savedBy: string | null, openUrl: string | null) {
     super(409, message)
     this.name = 'StaleSaveError'
     this.revision = revision
@@ -243,7 +244,7 @@ async function refusal(res: Response): Promise<LocusRequestError> {
   const text = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
   if (res.status === 409) {
-    if (body.error === 'stale' && typeof body.revision === 'number') {
+    if (body.error === 'stale' && typeof body.revision === 'string') {
       return new StaleSaveError(message, body.revision, text(body.saved_at), text(body.saved_by), text(body.open_url))
     }
     if (body.error === 'name_taken') return new NameTakenError(message)
