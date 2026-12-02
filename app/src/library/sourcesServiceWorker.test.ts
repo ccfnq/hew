@@ -7,7 +7,8 @@
  *
  * Today no rule matches one, so this is a guard that passes now; adding a rule
  * (a cache for index files or thumbnails, say) that matches a cross-origin
- * request fails it. The /relay/ and /report/ NetworkOnly rules are pinned.
+ * request fails it. The /relay/, /report/, /locus/ and /__auth/ NetworkOnly
+ * rules are pinned.
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -54,6 +55,8 @@ const CROSS_ORIGIN = [
   'https://owner.github.io/parts/thumbnails/0123456789abcdef.png',
   'https://example.com/relay/x',
   'https://example.com/report/x',
+  'https://example.com/locus/api/files/x',
+  'https://example.com/__auth/start',
   'https://example.com/anything.hew',
   'https://cdn.example.org/a.wasm',
   'https://example.com/',
@@ -83,18 +86,18 @@ describe('service worker and source requests', () => {
     for (const rule of runtimeCaching) expect(rule.handler).toBe('NetworkOnly')
   })
 
-  it('no rule claims a same-origin path other than /relay/ and /report/', async () => {
+  it('no rule claims a same-origin path other than /relay/, /report/, /locus/ and /__auth/', async () => {
     const { runtimeCaching } = await workbox()
-    for (const path of ['/', '/index.html', '/assets/a.js', '/hew.json', '/catalog.json', '/thumbnails/x.png', '/sources/x', '/library/x']) {
+    for (const path of ['/', '/index.html', '/assets/a.js', '/hew.json', '/catalog.json', '/thumbnails/x.png', '/sources/x', '/library/x', '/locusx', '/__authx']) {
       for (const [i, rule] of runtimeCaching.entries()) {
         expect(matches(rule, `https://app.example.test${path}`, true), `rule ${i} claims ${path}`).toBe(false)
       }
     }
   })
 
-  it('keeps the /relay/ and /report/ NetworkOnly rules, same origin only (guard)', async () => {
+  it('keeps the /relay/, /report/, /locus/ and /__auth/ NetworkOnly rules, same origin only (guard)', async () => {
     const { runtimeCaching } = await workbox()
-    for (const path of ['/relay/abc', '/relay/', '/report/start', '/report/']) {
+    for (const path of ['/relay/abc', '/relay/', '/report/start', '/report/', '/locus/api/files/n1', '/locus', '/__auth/start', '/__auth']) {
       const hits = runtimeCaching.filter((r) => matches(r, `https://app.example.test${path}`, true))
       expect(hits.length, path).toBe(1)
       expect(hits[0].handler).toBe('NetworkOnly')
@@ -102,9 +105,9 @@ describe('service worker and source requests', () => {
     }
   })
 
-  it('keeps the navigation fallback away from /relay and /report (guard)', async () => {
+  it('keeps the navigation fallback away from /relay, /report, /locus and /__auth (guard)', async () => {
     const { navigateFallbackDenylist } = await workbox()
-    for (const path of ['/relay', '/relay/x', '/report', '/report/x']) {
+    for (const path of ['/relay', '/relay/x', '/report', '/report/x', '/locus', '/locus/api/x', '/__auth', '/__auth/start']) {
       expect(navigateFallbackDenylist.some((re) => re.test(path)), path).toBe(true)
     }
   })

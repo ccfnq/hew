@@ -27,6 +27,11 @@ import { seedLocaleLengthUnit } from './shop/localeUnits'
 import { installStrandedPressFix } from './strandedPress'
 import { previewBuild, rootAllowed } from './preview'
 import { ProbeRoot } from './preview/loaderRoots'
+import { restoreStashedHash } from './locus/bootEntry'
+
+// A Locus build served this page, so its sign-in round trip is over: the
+// link it stashed goes back in the address before any root reads the hash.
+if (import.meta.env.VITE_HEW_LOCUS === '1') restoreStashedHash(window)
 
 // The Settings window (Tauri: a separate webview; web: unused — the modal
 // fallback renders inline in App) loads this same entry with a `#settings`
