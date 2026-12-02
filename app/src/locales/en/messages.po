@@ -6333,6 +6333,10 @@ msgstr "Locked. Unlock it first to update it."
 msgid "Locked. Unlock it to change it."
 msgstr "Locked. Unlock it to change it."
 
+#: src/locus/SignInDialog.tsx
+msgid "Locus did not finish signing you in. Sign in again, or cancel."
+msgstr "Locus did not finish signing you in. Sign in again, or cancel."
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "loft"
@@ -9240,6 +9244,10 @@ msgid "Revert canceled: the document changed while the file was being read."
 msgstr "Revert canceled: the document changed while the file was being read."
 
 #: src/App.tsx
+msgid "Revert canceled."
+msgstr "Revert canceled."
+
+#: src/App.tsx
 msgid "Revert failed: {message}"
 msgstr "Revert failed: {message}"
 
@@ -10243,6 +10251,14 @@ msgstr "Shrink the tool rail to icons only, or bring the tool names back."
 #: src/palette/registry.ts
 msgid "sidebar"
 msgstr "sidebar"
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in"
+msgstr "Sign in"
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in to Locus to continue"
+msgstr "Sign in to Locus to continue"
 
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
@@ -11835,6 +11851,10 @@ msgstr "This edge has a face on only one side — there's nothing to merge it wi
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 
+#: src/App.tsx
+msgid "This file can't be read again from Locus here."
+msgstr "This file can't be read again from Locus here."
+
 #: src/panels/SentReportsDialog.tsx
 msgid "This file can’t be sent."
 msgstr "This file can’t be sent."
@@ -13302,6 +13322,10 @@ msgstr "Your Library already has “{name}”. Replacing it with the one from th
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
 msgstr "Your library folder needs permission again."
+
+#: src/locus/SignInDialog.tsx
+msgid "Your Locus session has ended. Sign in to carry on where you were."
+msgstr "Your Locus session has ended. Sign in to carry on where you were."
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Your reply"

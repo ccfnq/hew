@@ -6327,6 +6327,10 @@ msgstr ""
 msgid "Locked. Unlock it to change it."
 msgstr ""
 
+#: src/locus/SignInDialog.tsx
+msgid "Locus did not finish signing you in. Sign in again, or cancel."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr ""
@@ -9234,6 +9238,10 @@ msgid "Revert canceled: the document changed while the file was being read."
 msgstr ""
 
 #: src/App.tsx
+msgid "Revert canceled."
+msgstr ""
+
+#: src/App.tsx
 msgid "Revert failed: {message}"
 msgstr ""
 
@@ -10236,6 +10244,14 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "sidebar"
+msgstr ""
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in"
+msgstr ""
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in to Locus to continue"
 msgstr ""
 
 #. Library list column header
@@ -11823,6 +11839,10 @@ msgstr ""
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr ""
 
+#: src/App.tsx
+msgid "This file can't be read again from Locus here."
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "This file can’t be sent."
 msgstr ""
@@ -13289,6 +13309,10 @@ msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
+msgstr ""
+
+#: src/locus/SignInDialog.tsx
+msgid "Your Locus session has ended. Sign in to carry on where you were."
 msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
