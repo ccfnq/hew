@@ -229,6 +229,20 @@ export interface FileHost {
   reread?(ref: FileRef): Promise<{ ref: FileRef; bytes: Uint8Array } | null>
 
   /**
+   * Open the file with id `nodeId`, bound to the host, with no picker. Null
+   * when the person cancels a step the read needs. Only `LocusFileHost` has
+   * it: a Locus link (`#open=`) and a Locus recent.
+   */
+  openNode?(nodeId: string): Promise<OpenPick | null>
+
+  /**
+   * The untitled document's first Save goes to `level` with no picker, only
+   * a name asked for; null ends it. Only `LocusFileHost` has it: a Locus
+   * `#new=` link.
+   */
+  startIn?(level: { folderId: string; parentId: string | null } | null): void
+
+  /**
    * Write arbitrary bytes out to a user-chosen location (e.g. a `.glb`).
    *
    * Unlike save/saveAs this is a one-shot "write a copy out" — it never tracks
