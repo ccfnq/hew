@@ -6928,7 +6928,6 @@ msgid "n-gon"
 msgstr "N-Eck"
 
 #. Library list column header
-#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
