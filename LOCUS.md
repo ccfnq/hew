@@ -7,13 +7,15 @@ available to its users, and so the changes can be offered upstream.
 ## What the fork changes
 
 The fork keeps upstream's web shell and adds, behind the build flag
-`VITE_HEW_LOCUS=1`:
+`VITE_HEW_LOCUS=1`, a Help menu notice: "Source for this build:
+github.com/ccfnq/hew".
+
+Landing in later commits, behind the same flag:
 
 - a Locus file host: open and save `.hew` files in Locus, with sign-in at the
   host;
 - a Locus-backed Library;
-- Locus boot entries that open a given file or model on load;
-- Help menu: "Source for this build: github.com/ccfnq/hew".
+- Locus boot entries that open a given file or model on load.
 
 A build without the flag is upstream's web app.
 

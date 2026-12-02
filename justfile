@@ -13,7 +13,7 @@ build-locus tag="":
     #!/usr/bin/env bash
     set -euo pipefail
     tag="{{tag}}"
-    [ -n "$tag" ] || tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*')-locus"
+    [ -n "$tag" ] || tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-locus*')-locus"
     VITE_HEW_LOCUS=1 HEW_WEB_SOURCES=off VITE_HEW_CATALOG_URL= pnpm --dir shells/web build
     mkdir -p dist
     # Same layout as upstream's release: web root, then deploy/ at the top level.
@@ -24,6 +24,10 @@ build-locus tag="":
 release-locus tag:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The tarball must be built from exactly the source the release points at.
+    [ -z "$(git status --porcelain)" ] || { echo "release-locus: the working tree is not clean" >&2; exit 1; }
+    git fetch origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "release-locus: HEAD is not origin/main" >&2; exit 1; }
     base="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-locus*')"
     just build-locus "{{tag}}"
     notes="$(printf 'Collins build on upstream %s.\n\nSource for this build: https://github.com/{{fork}}\n\nFork commits since %s:\n\n%s\n' \
