@@ -19,12 +19,16 @@
  *
  * A `.skp` in Locus is never written: its Save writes `<name>.hew` beside it
  * (`saveFormat`), and a different `.hew` already there makes the save stale.
+ *
+ * A Locus link opens a file by id (`openNode`), or names the folder level an
+ * untitled document's first Save goes to (`startIn`).
  */
 
 import type { DocFormat, ExportFileType, FileHost, FileRef, ImportPick, OpenPick } from './fileHost'
 import { UnsupportedFileError } from './fileHost'
 import { extensionFor, isSkpFormat, nameForFormat, stripKnownExtension } from './docFormat'
 import { isLocusHandle, type LocusHandle } from './locusHandle'
+import type { LocusFolderLevel } from '../locus/bootEntry'
 import { WebFileHost } from './webFileHost'
 import {
   BusyError,
@@ -43,6 +47,8 @@ export interface LocusPickOptions {
   mode: 'open' | 'save'
   /** Save mode: the name the name field starts with. */
   suggestedName?: string
+  /** Save mode: the folder level a Locus `#new=` link named; only a name is asked for. */
+  at?: LocusFolderLevel
 }
 
 /** The picker's answer. `nodeId` is the picked file (open mode); in save
@@ -84,9 +90,33 @@ export class LocusFileHost implements FileHost {
   private readonly deps: LocusFileHostDeps
   /** The browser's own files, for what is not a model document. */
   private readonly device = new WebFileHost()
+  /** Where the untitled document's first Save goes (`startIn`); null = the picker. */
+  private newIn: LocusFolderLevel | null = null
 
   constructor(deps: LocusFileHostDeps) {
     this.deps = deps
+  }
+
+  /** The untitled document's first Save goes to `level`, asking only for a
+   *  name; an open, or a Save that created the file, ends it. */
+  startIn(level: LocusFolderLevel | null): void {
+    this.newIn = level
+  }
+
+  /** Opens the file `nodeId` with no picker: a Locus `#open=` link, or a recent. */
+  async openNode(nodeId: string): Promise<OpenPick | null> {
+    const read = await this.signedIn(() => readFile(nodeId))
+    if (read === DECLINED) return null
+    const { name, bytes, revision, folderId, parentId } = read
+    if (folderId === null) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
+      throw new LocusRequestError(200, 'Locus answered the model without its folder')
+    }
+    this.newIn = null
+    const handle: LocusHandle = { kind: 'locus', nodeId, folderId, parentId, revision }
+    if (/\.hew$/i.test(name)) return { kind: 'hew', name, bytes, handle }
+    const pick = importPick(name, bytes)
+    return pick.kind === 'skp' ? { ...pick, handle } : pick
   }
 
   async open(): Promise<{ ref: FileRef; bytes: Uint8Array } | null> {
@@ -244,11 +274,15 @@ export class LocusFileHost implements FileHost {
 
   /** Save As into Locus: pick a folder and name, upload, create the file. */
   private async create(bytes: Uint8Array, suggestedName: string): Promise<{ name: string; handle: LocusHandle } | null> {
-    const target = await this.signedIn(() => this.deps.pick({ mode: 'save', suggestedName }))
+    const at = this.newIn
+    const target = await this.signedIn(() =>
+      this.deps.pick(at === null ? { mode: 'save', suggestedName } : { mode: 'save', suggestedName, at }),
+    )
     if (target === DECLINED || target === null) return null
     const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), target.name))
     if (upload === DECLINED) return null
     const handle = await this.post(target.folderId, target.parentId, target.name, upload)
+    if (handle !== null) this.newIn = null
     return handle === null ? null : { name: target.name, handle }
   }
 
@@ -262,6 +296,7 @@ export class LocusFileHost implements FileHost {
     }
     const read = await this.signedIn(() => readFile(nodeId))
     if (read === DECLINED) return null
+    this.newIn = null
     return {
       name: choice.name,
       bytes: read.bytes,
@@ -303,16 +338,31 @@ export class LocusFileHost implements FileHost {
   }
 }
 
-/** A model's bytes and the revision they are, from `GET files/{nodeId}`. */
-async function readFile(nodeId: string): Promise<{ bytes: Uint8Array; revision: string }> {
+/** A model's bytes, the revision they are, its name and where it sits, from
+ *  `GET files/{nodeId}`. `folderId` is null when Locus does not say. */
+async function readFile(nodeId: string): Promise<{
+  bytes: Uint8Array
+  revision: string
+  name: string
+  folderId: string | null
+  parentId: string | null
+}> {
   const res = await locusFetch(`/files/${encodeURIComponent(nodeId)}`)
-  // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name
+  /* oxlint-disable lingui/no-unlocalized-strings -- header names and log text */
   const revision = res.headers.get('X-Revision')
   if (revision === null || revision === '') {
-    // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
     throw new LocusRequestError(res.status, 'Locus answered the model without its revision')
   }
-  return { bytes: new Uint8Array(await res.arrayBuffer()), revision }
+  const folderId = res.headers.get('X-Folder')
+  const parentId = res.headers.get('X-Parent')
+  return {
+    bytes: new Uint8Array(await res.arrayBuffer()),
+    revision,
+    name: res.headers.get('X-Name') ?? 'Untitled.hew',
+    folderId: folderId === '' ? null : folderId,
+    parentId: parentId === null || parentId === '' ? null : parentId,
+  }
+  /* oxlint-enable lingui/no-unlocalized-strings */
 }
 
 /* oxlint-disable lingui/no-unlocalized-strings -- API paths and log text */

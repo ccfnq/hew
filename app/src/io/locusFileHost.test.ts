@@ -165,6 +165,87 @@ describe('save', () => {
   })
 })
 
+function located(bytes: number[], revision: string, name: string, folder: string, parent: string): Response {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { 'X-Revision': revision, 'X-Name': name, 'X-Folder': folder, 'X-Parent': parent },
+  })
+}
+
+describe('openNode', () => {
+  it('reads a file by id and binds it where Locus says it sits', async () => {
+    fetchMock.mockResolvedValueOnce(located([7], 'r3', 'House.hew', 'f1', 'p1'))
+    const opened = await host.openNode('n1')
+    expect(pick).not.toHaveBeenCalled()
+    expect(urls()).toEqual(['/locus/api/files/n1'])
+    expect(opened).toEqual({ kind: 'hew', name: 'House.hew', bytes: new Uint8Array([7]), handle: { ...handle, revision: 'r3' } })
+  })
+
+  it('binds a .skp at the folder top, with no parent', async () => {
+    fetchMock.mockResolvedValueOnce(located([1], 'r1', 'Deck.skp', 'f1', ''))
+    expect(await host.openNode('n2')).toMatchObject({
+      kind: 'skp',
+      name: 'Deck.skp',
+      handle: { kind: 'locus', nodeId: 'n2', folderId: 'f1', parentId: null, revision: 'r1' },
+    })
+  })
+
+  it('refuses an answer that does not say where the file sits', async () => {
+    fetchMock.mockResolvedValueOnce(model([1], 'r1'))
+    await expect(host.openNode('n1')).rejects.toThrow(/folder/)
+  })
+
+  it('asks for a sign-in and reads again; declining is a cancel', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    requestSignIn.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    fetchMock
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+      .mockResolvedValueOnce(located([7], 'r3', 'House.hew', 'f1', 'p1'))
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+    expect(await host.openNode('n1')).toMatchObject({ kind: 'hew' })
+    expect(await host.openNode('n1')).toBeNull()
+  })
+})
+
+describe('startIn', () => {
+  const created = () =>
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ id: 'n5', revision: 'r1' }, 201))
+
+  it('the next Save of an untitled document is asked for at that folder level', async () => {
+    host.startIn({ folderId: 'f9', parentId: null })
+    pick.mockResolvedValueOnce({ folderId: 'f9', parentId: null, name: 'Shed.hew' })
+    created()
+    const saved = await host.save(new Uint8Array([1]), null)
+    expect(pick).toHaveBeenCalledWith({ mode: 'save', suggestedName: 'Untitled.hew', at: { folderId: 'f9', parentId: null } })
+    expect(saved?.handle).toEqual({ kind: 'locus', nodeId: 'n5', folderId: 'f9', parentId: null, revision: 'r1' })
+
+    // Once saved there, Save As picks anywhere again.
+    pick.mockResolvedValueOnce(null)
+    await host.saveAs(new Uint8Array([1]), 'Shed.hew')
+    expect(pick).toHaveBeenLastCalledWith({ mode: 'save', suggestedName: 'Shed.hew' })
+  })
+
+  it('a cancelled Save keeps it for the next one', async () => {
+    host.startIn({ folderId: 'f9', parentId: 'p9' })
+    pick.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    await host.save(new Uint8Array([1]), null)
+    await host.save(new Uint8Array([1]), null)
+    expect(pick).toHaveBeenLastCalledWith({ mode: 'save', suggestedName: 'Untitled.hew', at: { folderId: 'f9', parentId: 'p9' } })
+  })
+
+  it('an open drops it', async () => {
+    host.startIn({ folderId: 'f9', parentId: 'p9' })
+    fetchMock.mockResolvedValueOnce(located([7], 'r3', 'House.hew', 'f1', 'p1'))
+    await host.openNode('n1')
+    pick.mockResolvedValueOnce(null)
+    await host.save(new Uint8Array([1]), null)
+    expect(pick).toHaveBeenLastCalledWith({ mode: 'save', suggestedName: 'Untitled.hew' })
+  })
+})
+
 describe('save on a SketchUp file', () => {
   const skpHandle: LocusHandle = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: 'p1', revision: 'r1' }
   const skpRef: FileRef = { name: 'House.skp', format: 'skp2026', handle: skpHandle }
