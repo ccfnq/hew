@@ -17,12 +17,15 @@ The fork keeps upstream's web shell and adds, behind the build flag
   theirs or saves a copy. Exports, Import Image, bug reports and Shop Mode
   use the browser's own files;
 - the Locus picker (`app/src/locus/LocusPickerDialog.tsx`), where Open
-  chooses a model file and Save As a folder and name.
+  chooses a model file and Save As a folder and name;
+- Locus links (`app/src/locus/bootEntry.ts`): `#open=<node>` opens that
+  model, `#new=<folder>/<node>` starts one whose first Save goes there. Web
+  recents and crash recovery keep a document bound to its Locus file. The
+  service worker never answers `/locus/` or `/__auth/`.
 
 Landing in later commits, behind the same flag:
 
-- a Locus-backed Library;
-- Locus boot entries that open a given file or model on load.
+- a Locus-backed Library.
 
 A build without the flag is upstream's web app.
 
