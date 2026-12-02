@@ -52,7 +52,7 @@ function harness(routes: Record<string, Handler>) {
   return { store, calls, cache, upload }
 }
 
-const bytesOf = (s: string): Uint8Array => new TextEncoder().encode(s)
+const bytesOf = (s: string): Uint8Array<ArrayBuffer> => new Uint8Array(new TextEncoder().encode(s))
 const item = (rev: string): Response =>
   new Response(bytesOf(`bytes ${rev}`), { status: 200, headers: { 'X-Revision': rev } })
 
