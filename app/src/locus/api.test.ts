@@ -12,6 +12,10 @@ import {
   ForbiddenError,
   LocusRequestError,
   NameTakenError,
+  PART_RETRY_BACKOFF_MS,
+  PART_THROTTLE_WAITS,
+  RateLimitedError,
+  SIGN_IN_TIMEOUT_MS,
   SignInRequiredError,
   StaleSaveError,
   UPLOAD_PART_BYTES,
@@ -24,6 +28,12 @@ const MiB = 1024 * 1024
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function throttled(retryAfter: string | null): Response {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (retryAfter !== null) headers['Retry-After'] = retryAfter
+  return new Response(JSON.stringify({ message: 'Too Many Attempts.' }), { status: 429, headers })
 }
 
 /** A fake popup window: `window.open` returns it, and messages name it as their source. */
@@ -179,6 +189,121 @@ describe('locusFetch', () => {
     await expect(locusFetch('/me')).rejects.toBeInstanceOf(UnavailableError)
   })
 
+  it('maps a 429 onto RateLimitedError with Retry-After in seconds, defaulting to 5 and capped at 60', async () => {
+    fetchMock.mockResolvedValueOnce(throttled('12'))
+    await expect(locusFetch('/me')).rejects.toMatchObject({ status: 429, retryAfter: 12 })
+    fetchMock.mockResolvedValueOnce(throttled(null))
+    const err = await locusFetch('/me').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(RateLimitedError)
+    expect((err as RateLimitedError).retryAfter).toBe(5)
+    fetchMock.mockResolvedValueOnce(throttled('3600'))
+    await expect(locusFetch('/me')).rejects.toMatchObject({ retryAfter: 60 })
+    fetchMock.mockResolvedValueOnce(throttled(new Date(Date.now() + 30_000).toUTCString()))
+    const dated = (await locusFetch('/me').catch((e: unknown) => e)) as RateLimitedError
+    expect(dated.retryAfter).toBeGreaterThanOrEqual(28)
+    expect(dated.retryAfter).toBeLessThanOrEqual(30)
+  })
+
+  it('refuses a path that does not start with a slash', async () => {
+    await expect(locusFetch('me')).rejects.toThrow(/start with/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('always sends the session cookie, whatever init says', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, 200))
+    await locusFetch('/me', { credentials: 'omit' })
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: 'same-origin' })
+  })
+
+  it('opens one popup for concurrent requests that are both signed out', async () => {
+    const popup = fakePopup()
+    openMock.mockReturnValue(popup)
+    fetchMock
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+      .mockResolvedValue(json({}, 200))
+    const both = Promise.all([locusFetch('/a'), locusFetch('/b')])
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
+    postFrom(popup, location.origin)
+    await both
+    expect(openMock).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('retries without a popup when a sign-in finished after the request was sent', async () => {
+    const popup = fakePopup()
+    openMock.mockReturnValue(popup)
+    let answerLate: (res: Response) => void = () => {}
+    fetchMock
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+      .mockImplementationOnce(() => new Promise<Response>((r) => { answerLate = r }))
+      .mockResolvedValue(json({}, 200))
+
+    const first = locusFetch('/a')
+    const late = locusFetch('/b')
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
+    postFrom(popup, location.origin)
+    await first
+
+    answerLate(json({ error: 'signed_out' }, 401))
+    await late
+    expect(openMock).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('removes its message listener after a sign-in succeeds', async () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const popup = fakePopup()
+    openMock.mockReturnValue(popup)
+    fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401)).mockResolvedValueOnce(json({}, 200))
+    const pending = locusFetch('/me')
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
+    postFrom(popup, location.origin)
+    await pending
+    const listener = add.mock.calls.find(([type]) => type === 'message')?.[1]
+    expect(listener).toBeDefined()
+    expect(remove).toHaveBeenCalledWith('message', listener)
+  })
+
+  it('removes its message listener after the popup closes', async () => {
+    vi.useFakeTimers()
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const popup = fakePopup()
+    openMock.mockReturnValue(popup)
+    fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+    const outcome = expect(locusFetch('/me')).rejects.toBeInstanceOf(SignInRequiredError)
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
+    popup.close()
+    await vi.advanceTimersByTimeAsync(2000)
+    await outcome
+    const listener = add.mock.calls.find(([type]) => type === 'message')?.[1]
+    expect(remove).toHaveBeenCalledWith('message', listener)
+  })
+
+  it('gives up on a popup left open past the sign-in timeout', async () => {
+    vi.useFakeTimers()
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    openMock.mockReturnValue(fakePopup())
+    fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+    let rejected = false
+    const outcome = locusFetch('/me').catch((e: unknown) => {
+      rejected = true
+      return e
+    })
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS - 1000)
+    expect(rejected).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await outcome).toBeInstanceOf(SignInRequiredError)
+    const listener = add.mock.calls.find(([type]) => type === 'message')?.[1]
+    expect(remove).toHaveBeenCalledWith('message', listener)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('carries the server message on a 422 or 404', async () => {
     fetchMock.mockResolvedValueOnce(json({ message: 'Part number is beyond the declared size.' }, 422))
     const err = await locusFetch('/uploads/u1/9', { method: 'PUT' }).catch((e: unknown) => e)
@@ -217,12 +342,37 @@ describe('uploadModel', () => {
     expect(bodies.map((b) => b[0])).toEqual([1, 2, 3])
   })
 
-  it('retries a part once after a network error or a 5xx', async () => {
+  it('sends exactly 64 MiB as two full parts', async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: 'up64' }, 201))
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+    await uploadModel(new Uint8Array(64 * MiB), 'a.hew')
+    const parts = fetchMock.mock.calls.slice(1) as Array<[string, RequestInit]>
+    expect(parts.map(([url]) => url)).toEqual(['/locus/api/uploads/up64/0', '/locus/api/uploads/up64/1'])
+    expect(parts.map(([, init]) => (init.body as Uint8Array).byteLength)).toEqual([32 * MiB, 32 * MiB])
+  })
+
+  it('refuses an empty model before asking Locus for an upload', async () => {
+    await expect(uploadModel(new Uint8Array(0), 'a.hew')).rejects.toThrow(/empty/i)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses an upload answered without an id', async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: '' }, 201))
+    await expect(uploadModel(new Uint8Array(10), 'a.hew')).rejects.toBeInstanceOf(LocusRequestError)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('retries a part once, a second later, after a network error or a 5xx', async () => {
+    vi.useFakeTimers()
     fetchMock
       .mockResolvedValueOnce(json({ id: 'up2' }, 201))
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-    expect(await uploadModel(new Uint8Array(10), 'a.hew')).toBe('up2')
+    const pending = uploadModel(new Uint8Array(10), 'a.hew')
+    await vi.advanceTimersByTimeAsync(PART_RETRY_BACKOFF_MS - 1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toBe('up2')
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       '/locus/api/uploads',
       '/locus/api/uploads/up2/0',
@@ -231,12 +381,39 @@ describe('uploadModel', () => {
   })
 
   it('gives up on a part that fails twice', async () => {
+    vi.useFakeTimers()
     fetchMock
       .mockResolvedValueOnce(json({ id: 'up3' }, 201))
       .mockResolvedValueOnce(json({ error: 'unavailable', message: 'down' }, 502))
       .mockResolvedValueOnce(json({ error: 'unavailable', message: 'down' }, 502))
-    await expect(uploadModel(new Uint8Array(10), 'a.hew')).rejects.toBeInstanceOf(UnavailableError)
+    const outcome = expect(uploadModel(new Uint8Array(10), 'a.hew')).rejects.toBeInstanceOf(UnavailableError)
+    await vi.runAllTimersAsync()
+    await outcome
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('waits out a throttled part for Retry-After and sends it again', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up5' }, 201))
+      .mockResolvedValueOnce(throttled('2'))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const pending = uploadModel(new Uint8Array(10), 'a.hew')
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toBe('up5')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives up on a part still throttled after its bounded waits', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValueOnce(json({ id: 'up6' }, 201))
+    fetchMock.mockImplementation(async () => throttled('1'))
+    const outcome = expect(uploadModel(new Uint8Array(10), 'a.hew')).rejects.toBeInstanceOf(RateLimitedError)
+    await vi.runAllTimersAsync()
+    await outcome
+    expect(fetchMock).toHaveBeenCalledTimes(2 + PART_THROTTLE_WAITS)
   })
 
   it('does not retry a part the server refused', async () => {
