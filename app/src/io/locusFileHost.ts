@@ -18,7 +18,7 @@
  * it was opened) is never retried; it reaches the caller unchanged.
  *
  * A `.skp` in Locus is never written: its Save writes `<name>.hew` beside it
- * (`saveFormat`), over the `.hew` an earlier Save of it wrote.
+ * (`saveFormat`), and a different `.hew` already there makes the save stale.
  */
 
 import type { DocFormat, ExportFileType, FileHost, FileRef, ImportPick, OpenPick } from './fileHost'
@@ -32,6 +32,7 @@ import {
   NameTakenError,
   RateLimitedError,
   SignInRequiredError,
+  StaleSaveError,
   UnavailableError,
   locusFetch,
   uploadModel,
@@ -159,8 +160,9 @@ export class LocusFileHost implements FileHost {
   }
 
   /**
-   * Save on a `.skp`: creates `<name>.hew` beside it or, when an earlier
-   * Save of it already did, writes over that `.hew` at its current revision.
+   * Save on a `.skp`: creates `<name>.hew` beside it. Locus adopts a `.hew`
+   * already there with identical bytes; one with other bytes is someone's
+   * save, never written over: the save is refused as stale (`besideTaken`).
    */
   private async saveBeside(bytes: Uint8Array, skpName: string, skp: LocusHandle): Promise<FileRef | null> {
     const name = nameForFormat(skpName, 'hew')
@@ -171,14 +173,26 @@ export class LocusFileHost implements FileHost {
       handle = await this.post(skp.folderId, skp.parentId, name, upload)
     } catch (err) {
       if (!(err instanceof NameTakenError)) throw err
-      const sibling = await this.signedIn(() => fileNamed(skp.folderId, skp.parentId, name))
-      if (sibling === DECLINED) return null
-      if (sibling === null) throw err
-      const revision = await this.signedIn(() => headRevision(sibling))
-      if (revision === DECLINED) return null
-      handle = await this.overwrite({ ...skp, nodeId: sibling }, upload, revision)
+      const stale = await this.besideTaken(err, skp, name)
+      if (stale === null) return null
+      throw stale
     }
     return handle === null ? null : { name, format: 'hew', handle }
+  }
+
+  /**
+   * The stale save for a taken `<name>.hew`: from its newest revision, or
+   * with nothing to open when the folder's listing does not show it yet.
+   * Null when the person declines a sign-in on the way.
+   */
+  private async besideTaken(taken: NameTakenError, skp: LocusHandle, name: string): Promise<StaleSaveError | null> {
+    const sibling = await this.signedIn(() => fileNamed(skp.folderId, skp.parentId, name))
+    if (sibling === DECLINED) return null
+    if (sibling === null) return new StaleSaveError(taken.message, '', null, null, null)
+    const newest = await this.signedIn(() => newestRevision(sibling))
+    if (newest === DECLINED) return null
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- the editor's own open link
+    return new StaleSaveError(taken.message, newest.id, newest.savedAt, newest.savedBy, `#open=${encodeURIComponent(sibling)}`)
   }
 
   /** Writes `upload` over `handle`'s file from `baseRevision`; the handle at the revision written. */
@@ -302,22 +316,27 @@ async function readFile(nodeId: string): Promise<{ bytes: Uint8Array; revision: 
 }
 
 /* oxlint-disable lingui/no-unlocalized-strings -- API paths and log text */
-/** The id of the file named `name` in a folder level, from `GET folders/{id}/nodes`; null if none. */
+/** The id of the file named `name` in a folder level, from `GET folders/{id}/nodes`, matched
+ *  case-insensitively as Locus matches names; null if none. */
 async function fileNamed(folderId: string, parentId: string | null, name: string): Promise<string | null> {
   const query = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`
   const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`, {
     headers: { Accept: 'application/json' },
   })
   const nodes = (await res.json()) as Array<{ id: string; name: string; is_folder: boolean }>
-  return nodes.find((node) => !node.is_folder && node.name === name)?.id ?? null
+  const wanted = name.toLowerCase()
+  return nodes.find((node) => !node.is_folder && node.name.toLowerCase() === wanted)?.id ?? null
 }
 
-/** A file's current revision: the newest of `GET files/{id}/revisions`. */
-async function headRevision(nodeId: string): Promise<string> {
+/** A file's newest revision, who saved it and when, from `GET files/{id}/revisions`. */
+async function newestRevision(nodeId: string): Promise<{ id: string; savedAt: string | null; savedBy: string | null }> {
   const res = await locusFetch(`/files/${encodeURIComponent(nodeId)}/revisions`, { headers: { Accept: 'application/json' } })
-  const id = ((await res.json()) as { revisions?: Array<{ id?: unknown }> }).revisions?.[0]?.id
+  const newest = ((await res.json()) as { revisions?: Array<{ id?: unknown; modified_at?: unknown; saved_by?: unknown }> })
+    .revisions?.[0]
+  const id = newest?.id
   if (typeof id !== 'string' || id === '') throw new LocusRequestError(res.status, 'Locus answered the file without a revision')
-  return id
+  const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+  return { id, savedAt: text(newest?.modified_at), savedBy: text(newest?.saved_by) }
 }
 /* oxlint-enable lingui/no-unlocalized-strings */
 

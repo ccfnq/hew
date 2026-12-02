@@ -160,7 +160,7 @@ import { SignInDialog } from './locus/SignInDialog'
 import { signInWaiters } from './locus/signInWaiters'
 import { LocusPickerDialog } from './locus/LocusPickerDialog'
 import { pickerRequests } from './locus/pickerRequests'
-import { BusyError, ForbiddenError, StaleSaveError, UnavailableError } from './locus/api'
+import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
 import { StaleSaveDialog } from './panels/StaleSaveDialog'
 import type { LocusPickOptions } from './io/locusFileHost'
 import { readBoundFile } from './io/readBoundFile'
@@ -4614,7 +4614,8 @@ export default function App() {
       // The host may write the ref in another format (a `.skp` in Locus saves
       // as a `.hew` beside it).
       const writeFormat = fileHostRef.current.saveFormat?.(ref) ?? ref.format
-      noteDocumentEvent('will_save', documentName(docSessionRef.current), ref, writeFormat)
+      if (writeFormat === ref.format) noteDocumentEvent('will_save', documentName(docSessionRef.current), ref, writeFormat)
+      else noteDocumentEvent('will_save', nameForFormat(ref.name, writeFormat), null, writeFormat)
       pumpEvents(scene)
       try {
         // A `.skp` file saves in its own container — NEVER the `.hew` bytes
@@ -4702,6 +4703,7 @@ export default function App() {
         // above were grabbed.
         const atSavedMark = markSavedIfUnmoved(scene, savePoint, documentGenerationRef.current)
         commitSave(newRef, atSavedMark)
+        // Once per opened `.skp`: the document is bound to the `.hew` from here on.
         if (isSkpFormat(ref.format) && !isSkpFormat(newRef.format)) {
           const savedName = newRef.name
           handleToast(t`Saved as ${savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds.`, undefined, { persistent: true })
@@ -4725,7 +4727,7 @@ export default function App() {
         if (err instanceof StaleSaveError) setRefusedSave({ kind: 'stale', error: err, ref })
         else if (err instanceof ForbiddenError) setRefusedSave({ kind: 'forbidden', message: err.message, ref })
         // The host has already retried these.
-        else if (err instanceof BusyError) handleToast(t`Someone else is saving this model — try again in a moment.`)
+        else if (err instanceof BusyError || err instanceof RateLimitedError) handleToast(t`Someone else is saving this model — try again in a moment.`)
         else if (err instanceof UnavailableError) handleToast(err.message)
         else handleToast(t`Save failed: ${ph({ reason: friendlyErrorText(err) })}`)
         return false

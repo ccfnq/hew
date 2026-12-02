@@ -371,7 +371,7 @@ import { clearOpenAttempt, getFailedOpen } from './log/failedOpen'
 import { clearKernelStop, getKernelStop, getPanicCapture, KERNEL_PANIC_EVENT } from './log/panicCapture'
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { resetAllChords, setChords } from './keymap/keymap'
-import { BusyError, ForbiddenError, StaleSaveError, UnavailableError } from './locus/api'
+import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -6222,6 +6222,50 @@ describe('App — saves to Locus', () => {
     dirtyIt()
   }
   const notice = 'Saved as House.hew beside the SketchUp file — SketchUp files can\'t keep everything Hew adds.'
+
+  const openSkp = async () => {
+    vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({ kind: 'skp', name: 'House.skp', bytes: new Uint8Array([8]), handle })
+    await renderAndLoad()
+    triggerOpen()
+    const opened = await screen.findByRole('dialog', { name: 'Open report' })
+    fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+    dirtyIt()
+  }
+
+  it('announces the save as the .hew it writes, not the .skp', async () => {
+    await openSkp()
+    vi.mocked(fakeFileHost.save).mockResolvedValue({ name: 'House.hew', format: 'hew', handle: besideHandle })
+    vi.mocked(mockScene.note_document_event).mockClear()
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+    const willSave = vi.mocked(mockScene.note_document_event).mock.calls.filter(([kind]) => kind === 'will_save')
+    expect(willSave).toEqual([['will_save', 'House.hew', undefined, 'hew']])
+  })
+
+  it('a .hew of someone else\'s beside the .skp is stale: Save mine as a copy writes House (copy).hew', async () => {
+    await openSkp()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new StaleSaveError('That name is taken.', '', null, null, null))
+    fakeFileHost.saveCopy.mockResolvedValueOnce({ name: 'House (copy).hew', format: 'hew', handle: { ...handle, nodeId: 'n7' } })
+
+    triggerSave()
+    expect(await screen.findByText('Someone else saved this model since you opened it.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open theirs in a new tab' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save mine as a copy' }))
+
+    await waitFor(() => expect(fakeFileHost.saveCopy).toHaveBeenCalledOnce())
+    expect(fakeFileHost.saveCopy.mock.calls[0][1]).toMatchObject({ name: 'House.skp', format: 'skp2026', handle })
+    expect(fakeFileHost.saveCopy.mock.calls[0][2]).toBe('hew')
+    expect(scene.save_skp).not.toHaveBeenCalled()
+    expect(await screen.findByText('House (copy).hew')).toBeInTheDocument()
+  })
+
+  it('a save Locus keeps throttling says so, as busy, and stays unsaved', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new RateLimitedError('Too many requests.', 5))
+    triggerSave()
+    expect(await screen.findByText('Someone else is saving this model — try again in a moment.')).toBeInTheDocument()
+    expect(document.title.startsWith('•')).toBe(true)
+  })
 
   it('Save on a SketchUp file writes House.hew beside it, never the .skp, says so once, then saves the .hew', async () => {
     vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({ kind: 'skp', name: 'House.skp', bytes: new Uint8Array([8]), handle })

@@ -194,7 +194,7 @@ describe('save on a SketchUp file', () => {
     })
   })
 
-  it('saves over the .hew an earlier save of the .skp wrote, at its current revision', async () => {
+  it('never writes over a .hew already beside the .skp: it is someone\'s save, refused as stale', async () => {
     fetchMock
       .mockResolvedValueOnce(json({ id: 'up1' }, 201))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -203,32 +203,47 @@ describe('save on a SketchUp file', () => {
         json(
           [
             { id: 'n1', name: 'House.skp', is_folder: false, modified_at: null },
-            { id: 'n3', name: 'House.hew', is_folder: false, modified_at: null },
+            // Locus compares names case-insensitively.
+            { id: 'n3', name: 'house.HEW', is_folder: false, modified_at: null },
           ],
           200,
         ),
       )
-      .mockResolvedValueOnce(json({ revisions: [{ id: 'h5', modified_at: null, saved_by: 'Chloe Collins' }] }, 200))
-      .mockResolvedValueOnce(json({ revision: 'h6' }, 200))
+      .mockResolvedValueOnce(
+        json({ revisions: [{ id: 'h5', modified_at: '2026-12-02T03:15:00+10:00', saved_by: 'Chloe Collins' }] }, 200),
+      )
 
-    const saved = await host.save(new Uint8Array([1]), skpRef)
+    const err = await host.save(new Uint8Array([1]), skpRef).catch((e: unknown) => e)
 
+    expect(err).toBeInstanceOf(StaleSaveError)
+    expect(err).toMatchObject({
+      revision: 'h5',
+      savedBy: 'Chloe Collins',
+      savedAt: '2026-12-02T03:15:00+10:00',
+      openUrl: '#open=n3',
+    })
     expect(urls()).toEqual([
       '/locus/api/uploads',
       '/locus/api/uploads/up1/0',
       '/locus/api/folders/f1/files',
       '/locus/api/folders/f1/nodes?parent=p1',
       '/locus/api/files/n3/revisions',
-      '/locus/api/files/n3',
     ])
-    const write = requestTo('/locus/api/files/n3')
-    expect(write.method).toBe('PUT')
-    expect(JSON.parse(String(write.body))).toEqual({ upload: 'up1', base_revision: 'h5' })
-    expect(saved).toEqual({
-      name: 'House.hew',
-      format: 'hew',
-      handle: { kind: 'locus', nodeId: 'n3', folderId: 'f1', parentId: 'p1', revision: 'h6' },
-    })
+    // Their copy is the one Save mine as a copy writes beside.
+    expect(copyName(skpRef.name, 'hew', 1)).toBe('House (copy).hew')
+  })
+
+  it('refuses as stale, with nothing to open, when the listing does not show the taken name', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ error: 'name_taken', message: 'That name is taken.' }, 409))
+      .mockResolvedValueOnce(json([{ id: 'n1', name: 'House.skp', is_folder: false, modified_at: null }], 200))
+
+    const err = await host.save(new Uint8Array([1]), skpRef).catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(StaleSaveError)
+    expect(err).toMatchObject({ savedBy: null, savedAt: null, openUrl: null })
   })
 })
 
