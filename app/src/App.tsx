@@ -158,6 +158,9 @@ import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
 import { SignInDialog } from './locus/SignInDialog'
 import { signInWaiters } from './locus/signInWaiters'
+import { LocusPickerDialog } from './locus/LocusPickerDialog'
+import { pickerRequests } from './locus/pickerRequests'
+import type { LocusPickOptions } from './io/locusFileHost'
 import { readBoundFile } from './io/readBoundFile'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
 import { NewerDataBar } from './panels/NewerDataBar'
@@ -1258,8 +1261,13 @@ export default function App() {
   // The "Sign in to Locus" prompt the Locus host waits on.
   const [locusSignInOpen, setLocusSignInOpen] = useState(false)
   const locusSignInRef = useRef(signInWaiters(setLocusSignInOpen))
+  // The Locus picker the Locus host's Open and Save As wait on; null = closed.
+  const [locusPick, setLocusPick] = useState<LocusPickOptions | null>(null)
+  const locusPickerRef = useRef(pickerRequests(setLocusPick))
   // Stable file host instance.
-  const fileHostRef = useRef(makeFileHost({ locus: { requestSignIn: locusSignInRef.current.request } }))
+  const fileHostRef = useRef(
+    makeFileHost({ locus: { requestSignIn: locusSignInRef.current.request, pick: locusPickerRef.current.pick } }),
+  )
   // The path the native save panel picked for the export under way, which
   // the export writes to instead of asking again (`writeExport`); the last
   // format exported, which the next Export opens on.
@@ -10731,7 +10739,19 @@ export default function App() {
         />
       )}
 
-      {/* A Locus open or save waiting on a sign-in only a click can start. */}
+      {/* The Locus build's Open and Save As: a model file, or a folder and name. */}
+      {locusPick !== null && (
+        <LocusPickerDialog
+          mode={locusPick.mode}
+          suggestedName={locusPick.suggestedName}
+          onChoose={locusPickerRef.current.settle}
+          onCancel={() => locusPickerRef.current.settle(null)}
+          requestSignIn={locusSignInRef.current.request}
+        />
+      )}
+
+      {/* A Locus open or save waiting on a sign-in only a click can start.
+          After the picker, so the prompt sits over it. */}
       {locusSignInOpen && (
         <SignInDialog
           onSignedIn={() => locusSignInRef.current.settle(true)}

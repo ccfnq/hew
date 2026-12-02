@@ -2123,6 +2123,7 @@ msgid "cancel"
 msgstr "إلغاء"
 
 #: src/health/healthCopy.ts
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
 #: src/panels/CutScopeStrip.tsx
@@ -2301,6 +2302,14 @@ msgstr "يتحقق من إمكانية الوصول إلى مرحل Hew السح
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
 msgstr "اختر ملفا لإرفاقه"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Choose a job folder to save in"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Choose a model to open"
+msgstr ""
 
 #: src/panels/MaterialPalette.tsx
 msgid "Choose an image file first."
@@ -2680,6 +2689,10 @@ msgstr "انقر حيث تستقر النسخة — اكتب مسافة دقيق
 #: src/tools/EditVertexTool.ts
 msgid "Click where the point should go — its lines follow."
 msgstr "انقر حيث يجب أن تذهب النقطة — تتبعها خطوطها."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Client Files"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "clip"
@@ -3233,6 +3246,10 @@ msgstr "تعذر فصل الملفات المستوردة عن الخطوات"
 #: src/viewport/MeasurementBox.tsx
 msgid "Count or scale"
 msgstr "العدد أو المقياس"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Course of Construction"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "cove"
@@ -4614,6 +4631,10 @@ msgstr "الطيران عبر النموذج دون الضغط على أي زر:
 msgid "flythrough"
 msgstr "طيران عبر"
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Folder"
+msgstr ""
+
 #: src/settings/SettingsWindow.tsx
 msgid "Folders"
 msgstr "المجلدات"
@@ -5858,6 +5879,14 @@ msgstr "تُخزَّن العناصر بواسطة هذا المتصفح على 
 msgid "Items in {headName}"
 msgstr "العناصر في {headName}"
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Job"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Jobs"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "join"
 msgstr "وصل"
@@ -6247,6 +6276,7 @@ msgstr "جار تحميل النواة…"
 msgid "Loading system fonts…"
 msgstr "جار تحميل خطوط النظام…"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/CatalogView.tsx
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
@@ -6254,6 +6284,10 @@ msgstr "جار تحميل خطوط النظام…"
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "جار التحميل…"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Location"
+msgstr ""
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
@@ -6317,6 +6351,14 @@ msgstr "مقفل. ألغِ قفله أولاً لتحديثه."
 #: src/kernelErrors.ts
 msgid "Locked. Unlock it to change it."
 msgstr "مقفل. ألغِ قفله لتغييره."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Locus could not be reached."
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Locus could not list this: {reason}"
+msgstr ""
 
 #: src/locus/SignInDialog.tsx
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
@@ -6949,12 +6991,17 @@ msgid "n-gon"
 msgstr "مضلّع n"
 
 #. Library list column header
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
 #: src/panels/ObjectInfoPanel.tsx
 #: src/settings/view.ts
 msgid "Name"
 msgstr "الاسم"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Name the model"
+msgstr ""
 
 #: src/panels/MaterialPalette.tsx
 msgid "Name…"
@@ -7131,6 +7178,10 @@ msgstr "لا توجد عناصر هنا بعد."
 #: src/panels/LibraryDialog.tsx
 msgid "No items match your search."
 msgstr "لا توجد عناصر تطابق بحثك."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "No jobs match"
+msgstr ""
 
 #: src/library/sourceModel.ts
 #: src/panels/library/AddSourceDialog.tsx
@@ -7686,6 +7737,7 @@ msgstr "العتامة {percent}%"
 msgid "Opacity for {selectedName}"
 msgstr "عتامة {selectedName}"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -7774,6 +7826,10 @@ msgstr "مفتوح للتحرير. أغلقه وحدّث مرة أخرى."
 #: src/shop/DocumentMenu.tsx
 msgid "Open from desktop…"
 msgstr "فتح من سطح المكتب…"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Open from Locus"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "Open Hew Settings."
@@ -7903,6 +7959,10 @@ msgstr "يُفتح في SketchUp {release} والإصدارات الأحدث."
 #: src/io/docFormat.ts
 #~ msgid "Opens in SketchUp Make 2017 and later."
 #~ msgstr "يُفتح في SketchUp Make 2017 وما بعده."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Opportunity"
+msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "Or scan the QR with your camera app instead."
@@ -9365,6 +9425,7 @@ msgid "Sample models"
 msgstr "نماذج تجريبية"
 
 #: src/i18n/nativeMenu.ts
+#: src/locus/LocusPickerDialog.tsx
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SaveToLibraryPopover.tsx
@@ -9482,6 +9543,10 @@ msgstr "فشل الحفظ في المكتبة: {reason}"
 #: src/panels/MenuBar.tsx
 msgid "Save to Library…"
 msgstr "حفظ في المكتبة…"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Save to Locus"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "save view"
@@ -9677,6 +9742,14 @@ msgstr "البحث في الأوامر…"
 #: src/settings/ControlsPane.tsx
 msgid "Search every tool and action."
 msgstr "ابحث في كل أداة وإجراء."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Search jobs"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Search jobs, opportunities and variations"
+msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Search name or keyword…"
@@ -10210,6 +10283,10 @@ msgstr ""
 
 #: src/locus/SignInDialog.tsx
 msgid "Sign in to Locus to continue"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Sign in to Locus to see its folders."
 msgstr ""
 
 #. Library list column header
@@ -11811,6 +11888,14 @@ msgstr "بيانات الهندسة في هذا الملف تالفة ولا ي�
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
 msgstr "تغيّر هذا التقويس ولا يمكن تحريره. أصبح هندسة عادية الآن."
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "This folder has no models"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "This folder has no subfolders"
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."
 msgstr "هذه الفجوة أصغر أو أرق من أن تُسدّ."
@@ -12383,6 +12468,7 @@ msgstr "الدرج"
 msgid "tri {triangles}"
 msgstr "مثلث {triangles}"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Try again"
 msgstr "حاول مجدداً"
@@ -12922,6 +13008,10 @@ msgstr "دليل المستخدم"
 msgid "Value"
 msgstr "القيمة"
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Variation"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "vertex"
 msgstr "نقطة / رأس"
@@ -13204,6 +13294,10 @@ msgstr "غيّرت هذا العنصر هنا. أخذ الإصدار الأحد�
 #: src/library/libraryUpdates.ts
 msgid "You changed this part here. The Library still has the older version."
 msgstr "غيّرت هذه القطعة هنا. ما زال الإصدار الأقدم في المكتبة."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "You have no jobs with folders yet"
+msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "You’ll find replies and the report’s status under <0>Help ▸ Sent Reports…</0>"
