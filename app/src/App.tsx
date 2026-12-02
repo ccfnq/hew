@@ -160,6 +160,8 @@ import { SignInDialog } from './locus/SignInDialog'
 import { signInWaiters } from './locus/signInWaiters'
 import { LocusPickerDialog } from './locus/LocusPickerDialog'
 import { pickerRequests } from './locus/pickerRequests'
+import { BusyError, ForbiddenError, StaleSaveError, UnavailableError } from './locus/api'
+import { StaleSaveDialog } from './panels/StaleSaveDialog'
 import type { LocusPickOptions } from './io/locusFileHost'
 import { readBoundFile } from './io/readBoundFile'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
@@ -1264,6 +1266,11 @@ export default function App() {
   // The Locus picker the Locus host's Open and Save As wait on; null = closed.
   const [locusPick, setLocusPick] = useState<LocusPickOptions | null>(null)
   const locusPickerRef = useRef(pickerRequests(setLocusPick))
+  // A Save Locus refused, and the file it was for: stale (someone else saved
+  // since this window opened it) or forbidden (with Locus's sentence).
+  const [refusedSave, setRefusedSave] = useState<
+    { kind: 'stale'; error: StaleSaveError; ref: FileRef } | { kind: 'forbidden'; message: string; ref: FileRef } | null
+  >(null)
   // Stable file host instance.
   const fileHostRef = useRef(
     makeFileHost({ locus: { requestSignIn: locusSignInRef.current.request, pick: locusPickerRef.current.pick } }),
@@ -4604,7 +4611,10 @@ export default function App() {
       // (An item file never carries one: it is a separate document.)
       if (libEdit === null) scene.ensure_document_id()
       const docGenerationAtMeta = docGenerationRef.current
-      noteDocumentEvent('will_save', documentName(docSessionRef.current), ref, ref.format)
+      // The host may write the ref in another format (a `.skp` in Locus saves
+      // as a `.hew` beside it).
+      const writeFormat = fileHostRef.current.saveFormat?.(ref) ?? ref.format
+      noteDocumentEvent('will_save', documentName(docSessionRef.current), ref, writeFormat)
       pumpEvents(scene)
       try {
         // A `.skp` file saves in its own container — NEVER the `.hew` bytes
@@ -4616,7 +4626,7 @@ export default function App() {
         let writerNotes: string[] = []
         // Recorded in `skpCompatRef` only once the write lands.
         let savedCompat: boolean | null = null
-        const skp = isSkpFormat(ref.format)
+        const skp = isSkpFormat(writeFormat)
         // The save point is read right before the document is serialized,
         // and nothing awaits between the two: an edit made during any later
         // step is not in these bytes.
@@ -4692,6 +4702,10 @@ export default function App() {
         // above were grabbed.
         const atSavedMark = markSavedIfUnmoved(scene, savePoint, documentGenerationRef.current)
         commitSave(newRef, atSavedMark)
+        if (isSkpFormat(ref.format) && !isSkpFormat(newRef.format)) {
+          const savedName = newRef.name
+          handleToast(t`Saved as ${savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds.`, undefined, { persistent: true })
+        }
         await reportDocumentId()
         noteDocumentEvent('saved', newRef.name, newRef, newRef.format)
         pumpEvents(scene)
@@ -4707,7 +4721,13 @@ export default function App() {
         return stillSaved(scene, identityAtSave, savePoint, atSavedMark)
       } catch (err: unknown) {
         lastSaveErrorRef.current = friendlyErrorText(err)
-        handleToast(t`Save failed: ${ph({ reason: friendlyErrorText(err) })}`)
+        // A refusal from Locus leaves the document as it is, still unsaved.
+        if (err instanceof StaleSaveError) setRefusedSave({ kind: 'stale', error: err, ref })
+        else if (err instanceof ForbiddenError) setRefusedSave({ kind: 'forbidden', message: err.message, ref })
+        // The host has already retried these.
+        else if (err instanceof BusyError) handleToast(t`Someone else is saving this model — try again in a moment.`)
+        else if (err instanceof UnavailableError) handleToast(err.message)
+        else handleToast(t`Save failed: ${ph({ reason: friendlyErrorText(err) })}`)
         return false
       }
     },
@@ -4737,7 +4757,12 @@ export default function App() {
     resolve?.(answer)
   }, [])
 
-  const saveAsDocument = useCallback(async (): Promise<boolean> => {
+  /** Save As; with `fixed`, in that format and through that write, no format step
+   *  (resolving a Save Locus refused). */
+  const saveDocumentAs = useCallback(async (fixed?: {
+    format: DocFormat
+    write: (bytes: Uint8Array, suggestedName: string) => Promise<FileRef | null>
+  }): Promise<boolean> => {
     const scene = sceneRef.current
     if (scene === null) return false
     // The format comes from the platform's save panel on the desktop (its
@@ -4746,7 +4771,10 @@ export default function App() {
     let format: DocFormat
     let compat = false
     let target: string | null = null
-    if (hasNativeSavePanel() && fileHostRef.current.writeTo !== undefined) {
+    if (fixed !== undefined) {
+      format = fixed.format
+      compat = takesCompat(format) && skpCompatRef.current
+    } else if (hasNativeSavePanel() && fileHostRef.current.writeTo !== undefined) {
       try {
         const name = nameForFormat(documentName(docSessionRef.current), initial)
         const pick = await pickSaveTarget(t`Save As`, name, savePanelFormats(initial, skpCompatRef.current), panelIdFor(initial))
@@ -4798,6 +4826,7 @@ export default function App() {
       const host = fileHostRef.current
       const newRef = await queueDocumentWrite(async () => {
         if (stripping !== null) bytes = await stripping
+        if (fixed !== undefined) return fixed.write(bytes, suggestedName)
         return target !== null && host.writeTo !== undefined
           ? host.writeTo(target, bytes, format)
           : host.saveAs(bytes, suggestedName, format)
@@ -4835,6 +4864,22 @@ export default function App() {
       return false
     }
   }, [docSession.currentRef, handleToast, pushCameraStateToScene, promptSaveFormat, noteSkpSimplified, noteDocumentEvent, reportDocumentId, queueDocumentWrite, commitSave, stillSaved, SAVE_WRITTEN_BUT_REPLACED])
+  const saveAsDocument = useCallback((): Promise<boolean> => saveDocumentAs(), [saveDocumentAs])
+
+  // A Save Locus refused, resolved in the format Save writes that file in:
+  // beside it under a "(copy)" name, or anywhere through the picker.
+  const resolveRefusedSave = useCallback((ref: FileRef, where: 'beside' | 'elsewhere'): void => {
+    setRefusedSave(null)
+    const host = fileHostRef.current
+    const format = host.saveFormat?.(ref) ?? ref.format
+    const saveCopy = host.saveCopy
+    void saveDocumentAs({
+      format,
+      write: where === 'beside' && saveCopy !== undefined
+        ? (bytes) => saveCopy.call(host, bytes, ref, format)
+        : (bytes, suggestedName) => host.saveAs(bytes, suggestedName, format),
+    })
+  }, [saveDocumentAs])
 
   // The loss notice's "Save a .hew copy": write the document as `.hew`
   // through the Save As picker WITHOUT rebinding — `currentRef` (and the
@@ -10756,6 +10801,24 @@ export default function App() {
         <SignInDialog
           onSignedIn={() => locusSignInRef.current.settle(true)}
           onCancel={() => locusSignInRef.current.settle(false)}
+        />
+      )}
+
+      {/* A Save Locus refused: nothing was written, and the document stays unsaved. */}
+      {refusedSave?.kind === 'stale' && (
+        <StaleSaveDialog
+          error={refusedSave.error}
+          onSaveCopy={() => resolveRefusedSave(refusedSave.ref, 'beside')}
+          onCancel={() => setRefusedSave(null)}
+        />
+      )}
+      {refusedSave?.kind === 'forbidden' && (
+        <ConfirmDialog
+          heading={t`You can't save this model here`}
+          body={refusedSave.message}
+          confirmLabel={t`Save as a copy elsewhere`}
+          onConfirm={() => resolveRefusedSave(refusedSave.ref, 'elsewhere')}
+          onCancel={() => setRefusedSave(null)}
         />
       )}
 

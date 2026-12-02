@@ -12,8 +12,10 @@ The fork keeps upstream's web shell and adds, behind the build flag
 - a Help menu notice: "Source for this build: github.com/ccfnq/hew";
 - a Locus file host (`app/src/io/locusFileHost.ts`): model documents live in
   Locus job folders, so Open, Save, Save As and Revert to Saved read and
-  write there, with sign-in at the host. Exports, Import Image, bug reports
-  and Shop Mode use the browser's own files;
+  write there, with sign-in at the host. Save on a `.skp` writes `<name>.hew`
+  beside it. A Save someone else's save overtook is never written: it opens
+  theirs or saves a copy. Exports, Import Image, bug reports and Shop Mode
+  use the browser's own files;
 - the Locus picker (`app/src/locus/LocusPickerDialog.tsx`), where Open
   chooses a model file and Save As a folder and name.
 

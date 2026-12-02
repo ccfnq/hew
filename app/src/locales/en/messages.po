@@ -1250,6 +1250,14 @@ msgstr "{what} (+{more} more)"
 msgid "{what} ×{n}"
 msgstr "{what} ×{n}"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model at {time} since you opened it."
+msgstr "{who} saved this model at {time} since you opened it."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model since you opened it."
+msgstr "{who} saved this model since you opened it."
+
 #: src/io/documentSession.ts
 msgid "• {name} — Hew"
 msgstr "• {name} — Hew"
@@ -2184,6 +2192,7 @@ msgstr "cancel"
 #: src/panels/ScenesPanel.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/SourceUpdateReview.tsx
+#: src/panels/StaleSaveDialog.tsx
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
@@ -6444,6 +6453,10 @@ msgstr "Locus could not list this: {reason}"
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
 msgstr "Locus did not finish signing you in. Sign in again, or cancel."
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "Locus did not say where their version is."
+msgstr "Locus did not say where their version is."
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "loft"
@@ -7981,6 +7994,10 @@ msgstr "Open the list of every object that isn't solid."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "Open the online user guide in your browser."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Open theirs in a new tab"
+msgstr "Open theirs in a new tab"
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
@@ -9572,6 +9589,10 @@ msgstr "Save a selection with “Save to Library” to get started."
 msgid "Save As"
 msgstr "Save As"
 
+#: src/App.tsx
+msgid "Save as a copy elsewhere"
+msgstr "Save as a copy elsewhere"
+
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "Save as a new item"
 msgstr "Save as a new item"
@@ -9593,6 +9614,10 @@ msgstr "Save back to Library"
 #: src/App.tsx
 msgid "Save failed: {reason}"
 msgstr "Save failed: {reason}"
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Save mine as a copy"
+msgstr "Save mine as a copy"
 
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
@@ -9696,6 +9721,10 @@ msgstr "Saved a .hew copy."
 #: src/panels/ReportBugDialog.tsx
 msgid "Saved as \"{savedTo}\"."
 msgstr "Saved as \"{savedTo}\"."
+
+#: src/App.tsx
+msgid "Saved as {savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds."
+msgstr "Saved as {savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds."
 
 #: src/library/libraryModel.ts
 msgid "Saved date unknown"
@@ -10646,6 +10675,18 @@ msgstr "Some of the faces that material swap touched have since been reshaped, s
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
 msgstr "Some parts of this model were simplified in the SketchUp file:"
+
+#: src/App.tsx
+msgid "Someone else is saving this model — try again in a moment."
+msgstr "Someone else is saving this model — try again in a moment."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model at {time} since you opened it."
+msgstr "Someone else saved this model at {time} since you opened it."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model since you opened it."
+msgstr "Someone else saved this model since you opened it."
 
 #: src/shop/ReceiveConfirmSheet.tsx
 msgid "Someone shared <0>“{displayName}”</0> with you. Only open models from people you trust."
@@ -12189,6 +12230,10 @@ msgstr "This model is too large for Hew to open"
 msgid "This model is too large for Hew to work on"
 msgstr "This model is too large for Hew to work on"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "This model was saved by someone else"
+msgstr "This model was saved by someone else"
+
 #: src/kernelErrors.ts
 #: src/lock/lockModel.ts
 msgid "This needs a newer Hew to change. Update Hew to edit it."
@@ -13469,6 +13514,10 @@ msgstr "You are offline. Your Library still works."
 #: src/updater/UpdateWindow.tsx
 msgid "You can download the new version from the Download page instead."
 msgstr "You can download the new version from the Download page instead."
+
+#: src/App.tsx
+msgid "You can't save this model here"
+msgstr "You can't save this model here"
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "You changed this item here"

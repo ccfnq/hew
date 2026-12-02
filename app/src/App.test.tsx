@@ -24,7 +24,7 @@ import { resetHealthReportCache } from './health/healthReport'
 import { BANNED_RE, readableText } from './health/bannedWords'
 import { StrictMode } from 'react'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
-import { describe, expect, it, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeAll, afterAll, beforeEach, afterEach, type Mock } from 'vitest'
 import { requiresPreview } from './test/requiresPreview'
 
 /**
@@ -371,6 +371,7 @@ import { clearOpenAttempt, getFailedOpen } from './log/failedOpen'
 import { clearKernelStop, getKernelStop, getPanicCapture, KERNEL_PANIC_EVENT } from './log/panicCapture'
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { resetAllChords, setChords } from './keymap/keymap'
+import { BusyError, ForbiddenError, StaleSaveError, UnavailableError } from './locus/api'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -6146,5 +6147,163 @@ describe('App — the bus enters and leaves the user context (hew.view.enter / e
     )
     expect(runOpenExplodeSessionOrFallback).toHaveBeenCalledWith(7n, { kind: 'instance', id: 7n })
     expect(window.__hew_test!.getSelection()).toEqual([{ kind: 'object', id: '3' }])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// App — saves to Locus: the `.skp` rule and the saves Locus refuses.
+// ---------------------------------------------------------------------------
+
+describe('App — saves to Locus', () => {
+  const report = {
+    container: 'skp2026',
+    objects_created: 0,
+    lines_added: 0,
+    watertight: 0,
+    leaky: 0,
+    health: { objects: 0, solids: 0, flat_sheets: 0, bent_sheets: 0, cappable: 0, holes: 0, mixed: 0, non_manifold: 0, seam_families: 0 },
+    skipped: [],
+    textures_missing: [],
+    warnings: [],
+  }
+  const scene = mockScene as unknown as Record<string, unknown>
+  const handle = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: 'p1', revision: 'r1' }
+  const besideHandle = { ...handle, nodeId: 'n2', revision: 'h1' }
+  let fakeFileHost: FileHost & {
+    saveFormat: Mock<(ref: FileRef) => DocFormat>
+    saveCopy: Mock<(bytes: Uint8Array, ref: FileRef, format: DocFormat) => Promise<FileRef | null>>
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setTrayLayout(DEFAULT_TRAY_LAYOUT)
+    fakeFileHost = {
+      open: vi.fn(),
+      save: vi.fn(),
+      saveAs: vi.fn(),
+      openForImport: vi.fn(),
+      openAny: vi.fn(),
+      exportBinary: vi.fn(),
+      // As LocusFileHost: a `.skp` in Locus saves as a `.hew`.
+      saveFormat: vi.fn<(ref: FileRef) => DocFormat>(() => 'hew'),
+      saveCopy: vi.fn<(bytes: Uint8Array, ref: FileRef, format: DocFormat) => Promise<FileRef | null>>(),
+    }
+    vi.mocked(makeFileHost).mockReturnValue(fakeFileHost)
+    scene.open_skp_begin = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report }))
+    scene.open_skp_step = vi.fn(() => ({ phase: 'done', done: 0, total: 0, report }))
+    scene.save_skp = vi.fn(() => ({ bytes: new Uint8Array([9]), simplified: [], writer_notes: [] }))
+  })
+
+  afterEach(() => {
+    delete scene.open_skp_begin
+    delete scene.open_skp_step
+    delete scene.save_skp
+    vi.mocked(makeFileHost).mockReset()
+  })
+
+  const triggerOpen = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+    fireEvent.mouseDown(menubar().getByText('Open…'))
+  }
+  const triggerSave = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+    fireEvent.mouseDown(menubar().getByText('Save'))
+  }
+  const dirtyIt = () =>
+    act(() => {
+      ;(window as unknown as { __hew_test: { addNodeTag: (k: string, i: string, p: string[]) => void } })
+        .__hew_test.addNodeTag('object', '1', ['tag'])
+    })
+  const openHew = async () => {
+    vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({ kind: 'hew', name: 'House.hew', bytes: new Uint8Array([7]), handle })
+    await renderAndLoad()
+    triggerOpen()
+    expect(await screen.findByText('House.hew')).toBeInTheDocument()
+    dirtyIt()
+  }
+  const notice = 'Saved as House.hew beside the SketchUp file — SketchUp files can\'t keep everything Hew adds.'
+
+  it('Save on a SketchUp file writes House.hew beside it, never the .skp, says so once, then saves the .hew', async () => {
+    vi.mocked(fakeFileHost.openAny).mockResolvedValueOnce({ kind: 'skp', name: 'House.skp', bytes: new Uint8Array([8]), handle })
+    await renderAndLoad()
+    triggerOpen()
+    const opened = await screen.findByRole('dialog', { name: 'Open report' })
+    fireEvent.click(within(opened).getByRole('button', { name: /close|ok|done|continue/i }))
+    dirtyIt()
+    vi.mocked(fakeFileHost.save).mockResolvedValue({ name: 'House.hew', format: 'hew', handle: besideHandle })
+
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+    expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]).toMatchObject({ name: 'House.skp', format: 'skp2026', handle })
+    expect(scene.save_skp).not.toHaveBeenCalled()
+    const toast = await screen.findByText(notice)
+    fireEvent.click(toast)
+    await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument())
+    expect(await screen.findByText('House.hew')).toBeInTheDocument()
+
+    // The document is now the .hew: the next Save writes it, with no notice.
+    dirtyIt()
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(fakeFileHost.save).mock.calls[1][1]).toEqual({ name: 'House.hew', format: 'hew', handle: besideHandle })
+    expect(scene.save_skp).not.toHaveBeenCalled()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+  })
+
+  it('a stale save asks, and Save mine as a copy writes the copy beside it and binds to it', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(
+      new StaleSaveError('The file has moved on.', 'r5', null, 'Chloe Collins', 'https://locus.test/3d/open/n1'),
+    )
+    fakeFileHost.saveCopy.mockResolvedValueOnce({ name: 'House (copy).hew', format: 'hew', handle: { ...handle, nodeId: 'n7' } })
+
+    triggerSave()
+    expect(await screen.findByText('Chloe Collins saved this model since you opened it.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save mine as a copy' }))
+
+    await waitFor(() => expect(fakeFileHost.saveCopy).toHaveBeenCalledOnce())
+    expect(fakeFileHost.saveCopy.mock.calls[0][1]).toEqual({ name: 'House.hew', format: 'hew', handle })
+    expect(fakeFileHost.saveCopy.mock.calls[0][2]).toBe('hew')
+    expect(await screen.findByText('House (copy).hew')).toBeInTheDocument()
+    expect(screen.queryByText(/saved this model/)).not.toBeInTheDocument()
+  })
+
+  it('Cancel on a stale save leaves the document unsaved', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new StaleSaveError('The file has moved on.', 'r5', null, null, null))
+
+    triggerSave()
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText(/saved this model/)).not.toBeInTheDocument())
+    expect(document.title.startsWith('•')).toBe(true)
+    expect(fakeFileHost.saveCopy).not.toHaveBeenCalled()
+  })
+
+  it('a forbidden save shows Locus\'s sentence and offers Save as a copy elsewhere, through the picker', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new ForbiddenError('You can view this job\'s files but not change them.'))
+    vi.mocked(fakeFileHost.saveAs).mockResolvedValueOnce(null)
+
+    triggerSave()
+    expect(await screen.findByText('You can view this job\'s files but not change them.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save as a copy elsewhere' }))
+    await waitFor(() => expect(fakeFileHost.saveAs).toHaveBeenCalledOnce())
+    expect(vi.mocked(fakeFileHost.saveAs).mock.calls[0].slice(1)).toEqual(['House.hew', 'hew'])
+  })
+
+  it('a save Locus keeps busy says so and stays unsaved', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new BusyError('Another save is in progress.'))
+    triggerSave()
+    expect(await screen.findByText('Someone else is saving this model — try again in a moment.')).toBeInTheDocument()
+    expect(document.title.startsWith('•')).toBe(true)
+  })
+
+  it('a save Locus could not take shows its message and stays unsaved', async () => {
+    await openHew()
+    vi.mocked(fakeFileHost.save).mockRejectedValueOnce(new UnavailableError(503, 'Locus could not reach Google Drive.'))
+    triggerSave()
+    expect(await screen.findByText('Locus could not reach Google Drive.')).toBeInTheDocument()
+    expect(document.title.startsWith('•')).toBe(true)
   })
 })

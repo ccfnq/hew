@@ -1223,6 +1223,14 @@ msgstr "{what} (+{more} weitere)"
 msgid "{what} ×{n}"
 msgstr "{what} ×{n}"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model since you opened it."
+msgstr ""
+
 #: src/io/documentSession.ts
 msgid "• {name} — Hew"
 msgstr "• {name} – Hew"
@@ -2143,6 +2151,7 @@ msgstr "abbrechen"
 #: src/panels/ScenesPanel.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/SourceUpdateReview.tsx
+#: src/panels/StaleSaveDialog.tsx
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
@@ -6356,6 +6365,10 @@ msgstr ""
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
 msgstr ""
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "Locus did not say where their version is."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "Loft"
@@ -7873,6 +7886,10 @@ msgstr "Die Liste aller nicht geschlossenen Objekte öffnen."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "Das Online-Benutzerhandbuch im Browser öffnen."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Open theirs in a new tab"
+msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
@@ -9424,6 +9441,10 @@ msgstr "Speichern Sie eine Auswahl mit „In Bibliothek speichern“, um zu begi
 msgid "Save As"
 msgstr "Speichern unter"
 
+#: src/App.tsx
+msgid "Save as a copy elsewhere"
+msgstr ""
+
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "Save as a new item"
 msgstr "Als neues Element speichern"
@@ -9445,6 +9466,10 @@ msgstr ""
 #: src/App.tsx
 msgid "Save failed: {reason}"
 msgstr "Speichern fehlgeschlagen: {reason}"
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Save mine as a copy"
+msgstr ""
 
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
@@ -9548,6 +9573,10 @@ msgstr "Eine .hew-Kopie gespeichert."
 #: src/panels/ReportBugDialog.tsx
 msgid "Saved as \"{savedTo}\"."
 msgstr "Gespeichert als „{savedTo}“."
+
+#: src/App.tsx
+msgid "Saved as {savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds."
+msgstr ""
 
 #: src/library/libraryModel.ts
 msgid "Saved date unknown"
@@ -10449,6 +10478,18 @@ msgstr "Einige der Flächen, die dieser Materialtausch betroffen hat, wurden inz
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
 msgstr "Einige Teile dieses Modells wurden in der SketchUp-Datei vereinfacht:"
+
+#: src/App.tsx
+msgid "Someone else is saving this model — try again in a moment."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model since you opened it."
+msgstr ""
 
 #: src/shop/ReceiveConfirmSheet.tsx
 msgid "Someone shared <0>“{displayName}”</0> with you. Only open models from people you trust."
@@ -11972,6 +12013,10 @@ msgstr "Dieses Modell ist zu groß, um es in Hew zu öffnen"
 msgid "This model is too large for Hew to work on"
 msgstr "Dieses Modell ist zu groß, um in Hew daran zu arbeiten"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "This model was saved by someone else"
+msgstr ""
+
 #: src/kernelErrors.ts
 #: src/lock/lockModel.ts
 msgid "This needs a newer Hew to change. Update Hew to edit it."
@@ -13214,6 +13259,10 @@ msgstr ""
 #: src/updater/UpdateWindow.tsx
 msgid "You can download the new version from the Download page instead."
 msgstr "Sie können die neue Version stattdessen von der Download-Seite herunterladen."
+
+#: src/App.tsx
+msgid "You can't save this model here"
+msgstr ""
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "You changed this item here"
