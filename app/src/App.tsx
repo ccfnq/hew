@@ -159,8 +159,11 @@ import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDial
 import { SignInDialog } from './locus/SignInDialog'
 import { signInWaiters } from './locus/signInWaiters'
 import { LocusPickerDialog } from './locus/LocusPickerDialog'
+import { LocusNameDialog } from './locus/LocusNameDialog'
 import { pickerRequests } from './locus/pickerRequests'
-import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
+import { clearBootHash, parseBootEntry, type BootEntry } from './locus/bootEntry'
+import { isLocusHandle } from './io/locusHandle'
+import { BusyError, ForbiddenError, LocusRequestError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
 import { StaleSaveDialog } from './panels/StaleSaveDialog'
 import type { LocusPickOptions } from './io/locusFileHost'
 import { readBoundFile } from './io/readBoundFile'
@@ -1601,6 +1604,9 @@ export default function App() {
       format: session.currentRef?.format ?? 'hew',
       savedAt: Date.now(),
     }
+    // A Locus document recovers bound to its file, at the revision it was built on.
+    const boundHandle = session.currentRef?.handle
+    if (isLocusHandle(boundHandle)) meta.locus = boundHandle
     // The `.skp` source rides beside the snapshot, but only when it CHANGED
     // (after an open or a save) — never rewritten per tick (100+ MB). Read
     // here, before the async write, so the generation matches the bytes.
@@ -3836,9 +3842,10 @@ export default function App() {
 
   // ---------------------------------------------------------------- document lifecycle
 
-  const newDocument = useCallback(async () => {
+  // Resolves true when THIS window now holds a fresh untitled document.
+  const newDocument = useCallback(async (): Promise<boolean> => {
     const scene = sceneRef.current
-    if (scene === null) return
+    if (scene === null) return false
     if (!isPristineDocument(docSessionRef.current, scene)) {
       // Non-pristine (a named file, unsaved edits, or existing geometry):
       // never overwrite it. On the desktop, File ▸ New opens a fresh
@@ -3852,22 +3859,24 @@ export default function App() {
         try {
           const { invoke } = await import('@tauri-apps/api/core')
           await invoke('new_window')
-          return
+          return false
         } catch {
           // fall through to the in-window reset below
         }
       }
-      if (!(await confirmDiscard())) return
+      if (!(await confirmDiscard())) return false
     }
     // Pristine (or web fallback): reset in place — a pristine document is
     // reused rather than spawning a second empty one.
     const blank = blankBytesRef.current
-    if (blank === null) return
+    if (blank === null) return false
     const discardsUnsaved = docSessionRef.current.dirty
-    if (applyLoadedBytes(blank)) {
-      setDocSession(afterOpen(null, Date.now()))
-      if (discardsUnsaved) void clearRecoverySnapshot()
-    }
+    if (!applyLoadedBytes(blank)) return false
+    setDocSession(afterOpen(null, Date.now()))
+    // A Locus link's folder was for the document this replaced.
+    fileHostRef.current.startIn?.(null)
+    if (discardsUnsaved) void clearRecoverySnapshot()
+    return true
   }, [confirmDiscard, applyLoadedBytes, clearRecoverySnapshot])
 
   // Show the STL units-chooser modal and resolve with the chosen unit_scale,
@@ -4158,7 +4167,7 @@ export default function App() {
         invoke('push_recent', { path })
       ).catch(() => { /* ignore */ })
     } else if (!isTauri) {
-      void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format)
+      void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format, isLocusHandle(pick.handle) ? pick.handle : undefined)
     }
     return true
   }, [handleToast, toastOpenFailure, applyLoadedBytes, clearRecoverySnapshot, reseedHiddenStateFromScene, noteDocumentEvent])
@@ -4252,7 +4261,7 @@ export default function App() {
           // recents (push_recent above); this is the IndexedDB-backed shelf
           // WelcomeScreen/ShopApp read (io/recents.ts). Fire-and-forget: a
           // lost write here must never interrupt the open that triggered it.
-          void recordRecent(pick.bytes, pick.name)
+          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : undefined)
         }
         return
       }
@@ -5097,7 +5106,7 @@ export default function App() {
         .then(({ invoke }) => invoke('push_recent', { path }))
         .catch(() => { /* ignore */ })
     } else if (!isTauri && !isSkpFormat(ref.format)) {
-      void recordRecent(bytes, ref.name)
+      void recordRecent(bytes, ref.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(ref.handle) ? ref.handle : undefined)
     }
     handleToast(t`Reverted to the saved file.`)
     return { ok: true }
@@ -5230,7 +5239,62 @@ export default function App() {
     listRecents().then(setWebRecents)
   }, [welcomeOpen])
 
+  /**
+   * Opens Locus's file `nodeId`, bound to it: a Locus link (`#open=`) or a
+   * Locus recent. A document with unsaved changes goes through the
+   * unsaved-changes prompt first. `seenRevision` is the revision a recent
+   * was opened at: a newer one in Locus opens, and says so. A refusal is a
+   * toast with Locus's sentence, and the document stays as it was.
+   */
+  const openLocusNode = useCallback(async (nodeId: string, seenRevision?: string): Promise<void> => {
+    const scene = sceneRef.current
+    const host = fileHostRef.current
+    if (scene === null || host.openNode === undefined) return
+    if (openInFlightRef.current || skpOpenStepsRef.current) return
+    openInFlightRef.current = true
+    try {
+      if (!isPristineDocument(docSessionRef.current, scene) && !(await confirmDiscard())) return
+      let pick: OpenPick | null
+      try {
+        pick = await host.openNode(nodeId)
+      } catch (err: unknown) {
+        if (err instanceof UnsupportedFileError) handleToast(t`Hew cannot open this kind of file.`)
+        else if (err instanceof LocusRequestError) handleToast(err.message, undefined, { persistent: true })
+        else handleToast(t`Open failed: ${ph({ reason: friendlyErrorText(err) })}`, undefined, { persistent: true })
+        return
+      }
+      if (pick === null) return
+      setWelcomeOpen(false)
+      let opened = false
+      if (pick.kind === 'hew') {
+        const discardsUnsaved = docSessionRef.current.dirty
+        opened = applyLoadedBytes(pick.bytes, { name: pick.name, label: OPEN_FILE_LABELS.hew })
+        if (opened) {
+          setDocSession(afterOpen({ name: pick.name, format: 'hew', handle: pick.handle }, Date.now()))
+          if (discardsUnsaved) void clearRecoverySnapshot()
+          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : undefined)
+        }
+      } else if (pick.kind === 'skp') {
+        opened = await runOpenSkp(scene, { name: pick.name, bytes: pick.bytes, handle: pick.handle ?? null })
+      } else {
+        await runImportPick(scene, pick)
+        return
+      }
+      const handle = pick.handle
+      if (opened && seenRevision !== undefined && isLocusHandle(handle) && handle.revision !== seenRevision) {
+        handleToast(t`This model was updated since you last opened it.`)
+      }
+    } finally {
+      openInFlightRef.current = false
+    }
+  }, [confirmDiscard, applyLoadedBytes, handleToast, clearRecoverySnapshot, runImportPick, runOpenSkp])
+
   const openWebRecent = useCallback((entry: RecentEntry) => {
+    // A Locus recent opens the file as it now is in Locus, still bound to it.
+    if (entry.locus !== undefined && fileHostRef.current.openNode !== undefined) {
+      void openLocusNode(entry.locus.nodeId, entry.locus.revision)
+      return
+    }
     // A recorded `.skp` re-opens through the open-skp path (no handle: the
     // shelf stores bytes, so Save asks where to write).
     if (entry.format !== undefined && entry.format !== 'hew') {
@@ -5245,7 +5309,7 @@ export default function App() {
       // identical re-record-on-reopen choice.
       void recordRecent(entry.bytes, entry.name)
     }
-  }, [applyLoadedBytes, runOpenSkp])
+  }, [applyLoadedBytes, runOpenSkp, openLocusNode])
 
   // ---------------------------------------------------------------- recovery prompt actions
 
@@ -5282,9 +5346,12 @@ export default function App() {
       takesCompat(normalizeDocFormat(meta.format)) &&
       SceneClass.skp_container_compat(snapshot.source)
     skpSourceGenRef.current += 1
+    // A Locus document recovers bound to its file, so Save writes back to it
+    // (and is refused as stale if the file moved on since).
+    const boundTo = meta.locus ?? meta.path
     const recoveredRef: FileRef | null =
-      meta.path !== null ? { name: meta.name, format: normalizeDocFormat(meta.format), handle: meta.path } : null
-    setDocSession(afterRecovery(recoveredRef, meta.path !== null ? undefined : meta.name, meta.savedAt))
+      boundTo !== null ? { name: meta.name, format: normalizeDocFormat(meta.format), handle: boundTo } : null
+    setDocSession(afterRecovery(recoveredRef, recoveredRef !== null ? undefined : meta.name, meta.savedAt))
     // Recovering a Library item's own file keeps it the Library item: a Save
     // must go through the Library, never write a plain document over the file.
     if (isTauri && recoveredRef !== null && meta.path !== null && normalizeDocFormat(meta.format) === 'hew') {
@@ -8163,6 +8230,48 @@ export default function App() {
       .catch(() => { /* ignore */ })
   }, [])
 
+  // ---------------------------------------------------------------- Locus links (#open=, #new=)
+  // The link a Locus build was opened with, read at startup and followed once
+  // the crash-recovery offer (if any) is answered: a recovered document is
+  // unsaved, so the link then goes through the unsaved-changes prompt rather
+  // than over it. A link put in the address later is followed as it arrives.
+  // Either way the fragment is taken out, so a reload does not follow it again.
+  const pendingLocusLinkRef = useRef<BootEntry | null>(null)
+  const followLocusLink = useCallback(async (link: BootEntry): Promise<void> => {
+    if (link.kind === 'open') {
+      await openLocusNode(link.nodeId)
+      return
+    }
+    const scene = sceneRef.current
+    if (scene === null) return
+    if (!isPristineDocument(docSessionRef.current, scene) && !(await newDocument())) return
+    setWelcomeOpen(false)
+    fileHostRef.current.startIn?.({ folderId: link.folderId, parentId: link.parentId })
+  }, [openLocusNode, newDocument])
+  const followLocusLinkRef = useRef(followLocusLink)
+  useEffect(() => { followLocusLinkRef.current = followLocusLink }, [followLocusLink])
+  const followPendingLocusLink = useCallback((): boolean => {
+    const link = pendingLocusLinkRef.current
+    if (link === null) return false
+    pendingLocusLinkRef.current = null
+    void followLocusLinkRef.current(link)
+    return true
+  }, [])
+  useEffect(() => {
+    if (recoveryPrompt === null) followPendingLocusLink()
+  }, [recoveryPrompt, followPendingLocusLink])
+  useEffect(() => {
+    if (isTauri || fileHostRef.current.openNode === undefined) return
+    const onHashChange = () => {
+      const link = parseBootEntry(window.location.hash)
+      if (link === null) return
+      clearBootHash(window)
+      void followLocusLinkRef.current(link)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
   // ---------------------------------------------------------------- startup handoff: recovery slot, buffered open, recovery prompt
   // Runs once, after the scene first becomes available (adopting a snapshot
   // or opening a buffered path into a still-loading kernel would silently
@@ -8263,6 +8372,15 @@ export default function App() {
           /* not fatal — fall through to the recovery check */
         }
       }
+      // A Locus link: followed after the recovery offer below, in place of
+      // the welcome screen.
+      if (!isTauri && fileHostRef.current.openNode !== undefined) {
+        const link = parseBootEntry(window.location.hash)
+        if (link !== null) {
+          clearBootHash(window)
+          pendingLocusLinkRef.current = link
+        }
+      }
       try {
         const listings = await recoveryStoreRef.current.list()
         if (!libraryEditBootingRef.current && shouldPromptRecovery(docSessionRef.current, listings)) {
@@ -8272,6 +8390,7 @@ export default function App() {
       } catch {
         /* ignore — no recovery prompt */
       }
+      if (followPendingLocusLink()) return
       // Bare launch confirmed: nothing pending, nothing to recover, primary
       // window. Offer the welcome screen (unless the user turned it off, or
       // a live file-open landed while the recovery check above was in flight).
@@ -10742,7 +10861,17 @@ export default function App() {
       )}
 
       {/* The Locus build's Open and Save As: a model file, or a folder and name. */}
-      {locusPick !== null && (
+      {/* The first Save of a model a Locus #new= link started: the folder is the link's. */}
+      {locusPick !== null && locusPick.at !== undefined && (
+        <LocusNameDialog
+          at={locusPick.at}
+          suggestedName={locusPick.suggestedName}
+          onChoose={locusPickerRef.current.settle}
+          onBrowse={() => setLocusPick({ mode: 'save', suggestedName: locusPick.suggestedName })}
+          onCancel={() => locusPickerRef.current.settle(null)}
+        />
+      )}
+      {locusPick !== null && locusPick.at === undefined && (
         <LocusPickerDialog
           mode={locusPick.mode}
           suggestedName={locusPick.suggestedName}
