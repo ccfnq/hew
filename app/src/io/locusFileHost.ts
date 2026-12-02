@@ -16,16 +16,20 @@
  * is unavailable, the file is busy, or the user is throttled, up to
  * `WRITE_ATTEMPTS` sends in all. A `StaleSaveError` (the file moved on since
  * it was opened) is never retried; it reaches the caller unchanged.
+ *
+ * A `.skp` in Locus is never written: its Save writes `<name>.hew` beside it
+ * (`saveFormat`), over the `.hew` an earlier Save of it wrote.
  */
 
 import type { DocFormat, ExportFileType, FileHost, FileRef, ImportPick, OpenPick } from './fileHost'
 import { UnsupportedFileError } from './fileHost'
-import { nameForFormat } from './docFormat'
+import { extensionFor, isSkpFormat, nameForFormat, stripKnownExtension } from './docFormat'
 import { isLocusHandle, type LocusHandle } from './locusHandle'
 import { WebFileHost } from './webFileHost'
 import {
   BusyError,
   LocusRequestError,
+  NameTakenError,
   RateLimitedError,
   SignInRequiredError,
   UnavailableError,
@@ -59,6 +63,16 @@ export interface LocusFileHostDeps {
 export const WRITE_ATTEMPTS = 4
 /** The wait between write attempts after Locus was unavailable or busy. */
 export const WRITE_RETRY_BACKOFF_MS = 2000
+
+/** How many names `saveCopy` tries, `(copy)` to `(copy N)`, before the name taken is reported. */
+export const COPY_NAME_ATTEMPTS = 20
+
+/** The `n`th name `saveCopy` tries for a copy of `name`: `House (copy).hew`, then `House (copy 2).hew`. */
+export function copyName(name: string, format: DocFormat, n: number): string {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- file name, not copy
+  const suffix = n === 1 ? ' (copy)' : ` (copy ${n})`
+  return stripKnownExtension(name) + suffix + extensionFor(format)
+}
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -103,20 +117,93 @@ export class LocusFileHost implements FileHost {
       return this.saveAs(bytes, ref?.name ?? 'Untitled.hew', ref?.format ?? 'hew')
     }
     const handle = ref.handle
+    if (isSkpFormat(ref.format)) return this.saveBeside(bytes, ref.name, handle)
     const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), ref.name))
     if (upload === DECLINED) return null
-    const answer = await this.signedIn(() =>
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
-      this.write(`/files/${encodeURIComponent(handle.nodeId)}`, 'PUT', { upload, base_revision: handle.revision }),
-    )
-    if (answer === DECLINED) return null
-    return { ...ref, handle: { ...handle, revision: revisionOf(answer) } }
+    const saved = await this.overwrite(handle, upload, handle.revision)
+    return saved === null ? null : { ...ref, handle: saved }
+  }
+
+  /** The format `save` writes `ref` in: `.hew` for a `.skp` in Locus, which is never written. */
+  saveFormat(ref: FileRef): DocFormat {
+    return isLocusHandle(ref.handle) && isSkpFormat(ref.format) ? 'hew' : ref.format
   }
 
   async saveAs(bytes: Uint8Array, suggestedName: string, format: DocFormat = 'hew'): Promise<FileRef | null> {
     const created = await this.create(bytes, nameForFormat(suggestedName, format))
     if (created === null) return null
     return { name: created.name, format, handle: created.handle }
+  }
+
+  /**
+   * Writes `bytes` as a new file beside `ref`'s: `<name> (copy).<ext>`, or
+   * the first of `(copy 2)` to `(copy COPY_NAME_ATTEMPTS)` not taken.
+   */
+  async saveCopy(bytes: Uint8Array, ref: FileRef, format: DocFormat): Promise<FileRef | null> {
+    if (!isLocusHandle(ref.handle)) {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
+      throw new TypeError('Only a document opened from Locus can be copied beside its file in Locus')
+    }
+    const { folderId, parentId } = ref.handle
+    const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), ref.name))
+    if (upload === DECLINED) return null
+    for (let n = 1; ; n++) {
+      const name = copyName(ref.name, format, n)
+      try {
+        const handle = await this.post(folderId, parentId, name, upload)
+        return handle === null ? null : { name, format, handle }
+      } catch (err) {
+        if (!(err instanceof NameTakenError) || n >= COPY_NAME_ATTEMPTS) throw err
+      }
+    }
+  }
+
+  /**
+   * Save on a `.skp`: creates `<name>.hew` beside it or, when an earlier
+   * Save of it already did, writes over that `.hew` at its current revision.
+   */
+  private async saveBeside(bytes: Uint8Array, skpName: string, skp: LocusHandle): Promise<FileRef | null> {
+    const name = nameForFormat(skpName, 'hew')
+    const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), name))
+    if (upload === DECLINED) return null
+    let handle: LocusHandle | null
+    try {
+      handle = await this.post(skp.folderId, skp.parentId, name, upload)
+    } catch (err) {
+      if (!(err instanceof NameTakenError)) throw err
+      const sibling = await this.signedIn(() => fileNamed(skp.folderId, skp.parentId, name))
+      if (sibling === DECLINED) return null
+      if (sibling === null) throw err
+      const revision = await this.signedIn(() => headRevision(sibling))
+      if (revision === DECLINED) return null
+      handle = await this.overwrite({ ...skp, nodeId: sibling }, upload, revision)
+    }
+    return handle === null ? null : { name, format: 'hew', handle }
+  }
+
+  /** Writes `upload` over `handle`'s file from `baseRevision`; the handle at the revision written. */
+  private async overwrite(handle: LocusHandle, upload: string, baseRevision: string): Promise<LocusHandle | null> {
+    const answer = await this.signedIn(() =>
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
+      this.write(`/files/${encodeURIComponent(handle.nodeId)}`, 'PUT', { upload, base_revision: baseRevision }),
+    )
+    if (answer === DECLINED) return null
+    return { ...handle, revision: revisionOf(answer) }
+  }
+
+  /** Creates the file `name` from `upload` in a folder level; its handle. */
+  private async post(folderId: string, parentId: string | null, name: string, upload: string): Promise<LocusHandle | null> {
+    const answer = await this.signedIn(() =>
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
+      this.write(`/folders/${encodeURIComponent(folderId)}/files`, 'POST', { upload, parent: parentId, name }),
+    )
+    if (answer === DECLINED) return null
+    const { id } = answer as { id?: unknown }
+    if (typeof id !== 'string' || id === '') {
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
+      throw new LocusRequestError(201, 'Locus answered the new file without an id')
+    }
+    return { kind: 'locus', nodeId: id, folderId, parentId, revision: revisionOf(answer) }
   }
 
   /** An export is a copy written out, not a model document: the browser's download or save picker. */
@@ -147,24 +234,8 @@ export class LocusFileHost implements FileHost {
     if (target === DECLINED || target === null) return null
     const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), target.name))
     if (upload === DECLINED) return null
-    const answer = await this.signedIn(() =>
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
-      this.write(`/folders/${encodeURIComponent(target.folderId)}/files`, 'POST', {
-        upload,
-        parent: target.parentId,
-        name: target.name,
-      }),
-    )
-    if (answer === DECLINED) return null
-    const { id } = answer as { id?: unknown }
-    if (typeof id !== 'string' || id === '') {
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
-      throw new LocusRequestError(201, 'Locus answered the new file without an id')
-    }
-    return {
-      name: target.name,
-      handle: { kind: 'locus', nodeId: id, folderId: target.folderId, parentId: target.parentId, revision: revisionOf(answer) },
-    }
+    const handle = await this.post(target.folderId, target.parentId, target.name, upload)
+    return handle === null ? null : { name: target.name, handle }
   }
 
   private async pickAndRead(): Promise<{ name: string; bytes: Uint8Array; handle: LocusHandle } | null> {
@@ -229,6 +300,26 @@ async function readFile(nodeId: string): Promise<{ bytes: Uint8Array; revision: 
   }
   return { bytes: new Uint8Array(await res.arrayBuffer()), revision }
 }
+
+/* oxlint-disable lingui/no-unlocalized-strings -- API paths and log text */
+/** The id of the file named `name` in a folder level, from `GET folders/{id}/nodes`; null if none. */
+async function fileNamed(folderId: string, parentId: string | null, name: string): Promise<string | null> {
+  const query = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`
+  const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`, {
+    headers: { Accept: 'application/json' },
+  })
+  const nodes = (await res.json()) as Array<{ id: string; name: string; is_folder: boolean }>
+  return nodes.find((node) => !node.is_folder && node.name === name)?.id ?? null
+}
+
+/** A file's current revision: the newest of `GET files/{id}/revisions`. */
+async function headRevision(nodeId: string): Promise<string> {
+  const res = await locusFetch(`/files/${encodeURIComponent(nodeId)}/revisions`, { headers: { Accept: 'application/json' } })
+  const id = ((await res.json()) as { revisions?: Array<{ id?: unknown }> }).revisions?.[0]?.id
+  if (typeof id !== 'string' || id === '') throw new LocusRequestError(res.status, 'Locus answered the file without a revision')
+  return id
+}
+/* oxlint-enable lingui/no-unlocalized-strings */
 
 function revisionOf(answer: unknown): string {
   const revision = (answer as { revision?: unknown } | null)?.revision

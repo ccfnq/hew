@@ -5,11 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LocusFileHost, WRITE_ATTEMPTS, type LocusPickResult } from './locusFileHost'
+import { COPY_NAME_ATTEMPTS, LocusFileHost, WRITE_ATTEMPTS, copyName, type LocusPickResult } from './locusFileHost'
 import { isLocusHandle, type LocusHandle } from './locusHandle'
 import { WebFileHost } from './webFileHost'
 import type { FileRef } from './fileHost'
-import { StaleSaveError, UnavailableError } from '../locus/api'
+import { NameTakenError, StaleSaveError, UnavailableError } from '../locus/api'
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -162,6 +162,105 @@ describe('save', () => {
 
     expect(await host.save(new Uint8Array([1]), ref)).toBeNull()
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+})
+
+describe('save on a SketchUp file', () => {
+  const skpHandle: LocusHandle = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: 'p1', revision: 'r1' }
+  const skpRef: FileRef = { name: 'House.skp', format: 'skp2026', handle: skpHandle }
+
+  it('writes .hew for a SketchUp file in Locus', () => {
+    expect(host.saveFormat(skpRef)).toBe('hew')
+    expect(host.saveFormat(ref)).toBe('hew')
+    expect(host.saveFormat({ name: 'House.skp', format: 'skp2026', handle: null })).toBe('skp2026')
+  })
+
+  it('creates <name>.hew in the same folder and leaves the .skp untouched', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ id: 'n2', revision: 'h1' }, 201))
+
+    const saved = await host.save(new Uint8Array([1]), skpRef)
+
+    expect(urls()).toEqual(['/locus/api/uploads', '/locus/api/uploads/up1/0', '/locus/api/folders/f1/files'])
+    const create = requestTo('/locus/api/folders/f1/files')
+    expect(create.method).toBe('POST')
+    expect(JSON.parse(String(create.body))).toEqual({ upload: 'up1', parent: 'p1', name: 'House.hew' })
+    expect(saved).toEqual({
+      name: 'House.hew',
+      format: 'hew',
+      handle: { kind: 'locus', nodeId: 'n2', folderId: 'f1', parentId: 'p1', revision: 'h1' },
+    })
+  })
+
+  it('saves over the .hew an earlier save of the .skp wrote, at its current revision', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ error: 'name_taken', message: 'That name is taken.' }, 409))
+      .mockResolvedValueOnce(
+        json(
+          [
+            { id: 'n1', name: 'House.skp', is_folder: false, modified_at: null },
+            { id: 'n3', name: 'House.hew', is_folder: false, modified_at: null },
+          ],
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(json({ revisions: [{ id: 'h5', modified_at: null, saved_by: 'Chloe Collins' }] }, 200))
+      .mockResolvedValueOnce(json({ revision: 'h6' }, 200))
+
+    const saved = await host.save(new Uint8Array([1]), skpRef)
+
+    expect(urls()).toEqual([
+      '/locus/api/uploads',
+      '/locus/api/uploads/up1/0',
+      '/locus/api/folders/f1/files',
+      '/locus/api/folders/f1/nodes?parent=p1',
+      '/locus/api/files/n3/revisions',
+      '/locus/api/files/n3',
+    ])
+    const write = requestTo('/locus/api/files/n3')
+    expect(write.method).toBe('PUT')
+    expect(JSON.parse(String(write.body))).toEqual({ upload: 'up1', base_revision: 'h5' })
+    expect(saved).toEqual({
+      name: 'House.hew',
+      format: 'hew',
+      handle: { kind: 'locus', nodeId: 'n3', folderId: 'f1', parentId: 'p1', revision: 'h6' },
+    })
+  })
+})
+
+describe('saveCopy', () => {
+  it('creates <name> (copy) in the same folder, then (copy 2) while the name is taken', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ error: 'name_taken', message: 'That name is taken.' }, 409))
+      .mockResolvedValueOnce(json({ id: 'n7', revision: 'c1' }, 201))
+
+    const saved = await host.saveCopy(new Uint8Array([1]), ref, 'hew')
+
+    const names = [0, 1].map((n) => (JSON.parse(String(requestTo('/locus/api/folders/f1/files', n).body)) as { name: string }).name)
+    expect(names).toEqual(['House (copy).hew', 'House (copy 2).hew'])
+    expect(urls().filter((u) => u === '/locus/api/uploads')).toHaveLength(1)
+    expect(saved).toEqual({
+      name: 'House (copy 2).hew',
+      format: 'hew',
+      handle: { kind: 'locus', nodeId: 'n7', folderId: 'f1', parentId: 'p1', revision: 'c1' },
+    })
+  })
+
+  it(`gives up after ${COPY_NAME_ATTEMPTS} taken names`, async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockImplementation(async () => json({ error: 'name_taken', message: 'That name is taken.' }, 409))
+
+    await expect(host.saveCopy(new Uint8Array([1]), ref, 'hew')).rejects.toBeInstanceOf(NameTakenError)
+    expect(urls().filter((u) => u === '/locus/api/folders/f1/files')).toHaveLength(COPY_NAME_ATTEMPTS)
+    expect(copyName('House.hew', 'hew', COPY_NAME_ATTEMPTS)).toBe(`House (copy ${COPY_NAME_ATTEMPTS}).hew`)
   })
 })
 
