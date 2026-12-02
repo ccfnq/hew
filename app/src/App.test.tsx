@@ -356,12 +356,12 @@ vi.mock('./io/recents', () => ({
 
 import App from './App'
 import Viewport from './viewport/Viewport'
-import { recordRecent } from './io/recents'
+import { listRecents, recordRecent } from './io/recents'
 import { getTrayLayout, setTrayLayout, DEFAULT_TRAY_LAYOUT } from './settings/trayLayout'
 import { setShowWelcome } from './settings/welcomeScreen'
 import * as LogStore from './log/LogStore'
 import { resetStlImportUnitForTest } from './settings/stlImportUnit'
-import { makeFileHost, type DocFormat, type FileHost, type FileRef } from './io/fileHost'
+import { makeFileHost, type DocFormat, type FileHost, type FileRef, type OpenPick } from './io/fileHost'
 import * as savePanel from './io/savePanel'
 import { isPristineDocument, sameSessionStackIdentity, AUTOSAVE_INTERVAL_MS } from './App'
 import type { DocSessionState } from './io/documentSession'
@@ -2325,7 +2325,7 @@ describe('App — unified Open dialog', () => {
     triggerOpen()
 
     await waitFor(() => expect(mockScene.load).toHaveBeenCalledWith(new Uint8Array([7, 7, 7])))
-    expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(new Uint8Array([7, 7, 7]), 'my-house.hew')
+    expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(new Uint8Array([7, 7, 7]), 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', undefined)
   })
 
   it('a picked .stl file routes through the same units chooser as File ▸ Import…', async () => {
@@ -2867,7 +2867,7 @@ describe('App — unified Open dialog', () => {
         expect(await liveBridge.runOp!('revert', {})).toEqual({ ok: true })
         expect(screen.queryByRole('dialog', { name: /revert to saved/i })).not.toBeInTheDocument()
         expect(recoveryState.clear).toHaveBeenCalled()
-        expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(savedBytes, 'my-house.hew')
+        expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(savedBytes, 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', undefined)
       })
 
       it('reads a desktop path with read_file and pushes it to the recents list', async () => {
@@ -6349,5 +6349,188 @@ describe('App — saves to Locus', () => {
     triggerSave()
     expect(await screen.findByText('Locus could not reach Google Drive.')).toBeInTheDocument()
     expect(document.title.startsWith('•')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// App — Locus links (#open=, #new=), Locus recents and recovered Locus documents.
+// ---------------------------------------------------------------------------
+
+describe('App — Locus links, recents and recovery', () => {
+  const handle = { kind: 'locus' as const, nodeId: 'n1', folderId: 'f1', parentId: 'p1', revision: 'r2' }
+  let fakeFileHost: FileHost & {
+    openNode: Mock<(nodeId: string) => Promise<OpenPick | null>>
+    startIn: Mock<(level: { folderId: string; parentId: string | null } | null) => void>
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setTrayLayout(DEFAULT_TRAY_LAYOUT)
+    fakeFileHost = {
+      open: vi.fn(),
+      save: vi.fn(),
+      saveAs: vi.fn(),
+      openForImport: vi.fn(),
+      openAny: vi.fn(),
+      exportBinary: vi.fn(),
+      openNode: vi.fn<(nodeId: string) => Promise<OpenPick | null>>(async () => ({
+        kind: 'hew', name: 'House.hew', bytes: new Uint8Array([7]), handle,
+      })),
+      startIn: vi.fn(),
+    }
+    vi.mocked(makeFileHost).mockReturnValue(fakeFileHost)
+  })
+
+  afterEach(() => {
+    history.replaceState(null, '', '/')
+    vi.mocked(makeFileHost).mockReset()
+    vi.mocked(listRecents).mockImplementation(async () => [])
+  })
+
+  const triggerSave = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^file$/i }))
+    fireEvent.mouseDown(menubar().getByText('Save'))
+  }
+  const dirtyIt = () =>
+    act(() => {
+      ;(window as unknown as { __hew_test: { addNodeTag: (k: string, i: string, p: string[]) => void } })
+        .__hew_test.addNodeTag('object', '1', ['tag'])
+    })
+
+  it('#open= opens that model once, bound to Locus, and clears the address', async () => {
+    history.replaceState(null, '', '/#open=n1')
+    await renderAndLoad()
+    expect(await screen.findByText('House.hew')).toBeInTheDocument()
+    expect(fakeFileHost.openNode).toHaveBeenCalledOnce()
+    expect(fakeFileHost.openNode).toHaveBeenCalledWith('n1')
+    expect(location.hash).toBe('')
+
+    dirtyIt()
+    vi.mocked(fakeFileHost.save).mockResolvedValue({ name: 'House.hew', format: 'hew', handle })
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+    expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]?.handle).toEqual(handle)
+    expect(fakeFileHost.saveAs).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['#new=f1/p1', { folderId: 'f1', parentId: 'p1' }],
+    ['#new=f1/', { folderId: 'f1', parentId: null }],
+  ])('%s starts a new model whose first Save goes to that folder level', async (hash, level) => {
+    history.replaceState(null, '', `/${hash}`)
+    await renderAndLoad()
+    await waitFor(() => expect(fakeFileHost.startIn).toHaveBeenCalledWith(level))
+    expect(fakeFileHost.openNode).not.toHaveBeenCalled()
+    expect(location.hash).toBe('')
+  })
+
+  it.each(['#open=../n1', '#open=', '#new=f 1/', `#open=${'x'.repeat(65)}`])('ignores %s', async (hash) => {
+    history.replaceState(null, '', `/${hash}`)
+    setShowWelcome(true)
+    await renderAndLoad()
+    await screen.findByRole('dialog', { name: /welcome to hew/i })
+    expect(fakeFileHost.openNode).not.toHaveBeenCalled()
+    expect(fakeFileHost.startIn).not.toHaveBeenCalled()
+  })
+
+  it('a refused #open= says why and leaves an empty document', async () => {
+    fakeFileHost.openNode.mockRejectedValueOnce(new ForbiddenError('You can\'t see this job\'s files.'))
+    history.replaceState(null, '', '/#open=n1')
+    await renderAndLoad()
+    expect(await screen.findByText('You can\'t see this job\'s files.')).toBeInTheDocument()
+    expect(document.title).toContain('Untitled')
+  })
+
+  it('a link put in the address over unsaved changes asks first', async () => {
+    await renderAndLoad()
+    dirtyIt()
+    await act(async () => {
+      history.replaceState(null, '', '/#open=n1')
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const dialog = await screen.findByRole('dialog', { name: /unsaved changes/i })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /unsaved changes/i })).not.toBeInTheDocument())
+    expect(fakeFileHost.openNode).not.toHaveBeenCalled()
+    expect(location.hash).toBe('')
+  })
+
+  it('a link waits for the crash-recovery offer, then asks before replacing the recovered document', async () => {
+    const meta = { version: 1 as const, savedAt: Date.now(), name: 'Crashed Doc', path: null }
+    recoveryState.listings = [{ slot: 'web', meta }]
+    recoveryState.claim.mockResolvedValue({ bytes: new Uint8Array([1]), meta: { ...meta, format: 'hew' }, source: null })
+    history.replaceState(null, '', '/#open=n1')
+    await renderAndLoad()
+    const offer = await screen.findByRole('dialog', { name: /recover unsaved document/i })
+    expect(fakeFileHost.openNode).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(within(offer).getByRole('button', { name: /^recover/i }))
+    })
+    await screen.findByRole('dialog', { name: /unsaved changes/i })
+    expect(fakeFileHost.openNode).not.toHaveBeenCalled()
+  })
+
+  it('a Locus recent reopens bound to Locus, and says when the model moved on', async () => {
+    vi.mocked(listRecents).mockResolvedValue([
+      { id: 'e1', bytes: new Uint8Array([7]), name: 'House.hew', timestamp: Date.now(), source: 'open', locus: { ...handle, revision: 'r1' } },
+    ])
+    setShowWelcome(true)
+    await renderAndLoad()
+    await screen.findByRole('dialog', { name: /welcome to hew/i })
+    fireEvent.click(await screen.findByRole('button', { name: /House\.hew/ }))
+    await waitFor(() => expect(fakeFileHost.openNode).toHaveBeenCalledWith('n1'))
+    expect(await screen.findByText('This model was updated since you last opened it.')).toBeInTheDocument()
+
+    dirtyIt()
+    vi.mocked(fakeFileHost.save).mockResolvedValue({ name: 'House.hew', format: 'hew', handle })
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+    expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]?.handle).toEqual(handle)
+  })
+
+  it('a Locus recent at its current revision opens without the notice', async () => {
+    vi.mocked(listRecents).mockResolvedValue([
+      { id: 'e1', bytes: new Uint8Array([7]), name: 'House.hew', timestamp: Date.now(), source: 'open', locus: handle },
+    ])
+    setShowWelcome(true)
+    await renderAndLoad()
+    fireEvent.click(await screen.findByRole('button', { name: /House\.hew/ }))
+    await waitFor(() => expect(document.title).toContain('House.hew'))
+    expect(screen.queryByText('This model was updated since you last opened it.')).not.toBeInTheDocument()
+  })
+
+  it('a recovered Locus document keeps its binding: Save writes back to the file', async () => {
+    const meta = { version: 1 as const, savedAt: Date.now(), name: 'House.hew', path: null }
+    recoveryState.listings = [{ slot: 'web', meta }]
+    recoveryState.claim.mockResolvedValue({ bytes: new Uint8Array([1]), meta: { ...meta, format: 'hew', locus: handle }, source: null })
+    await renderAndLoad()
+    const offer = await screen.findByRole('dialog', { name: /recover unsaved document/i })
+    await act(async () => {
+      fireEvent.click(within(offer).getByRole('button', { name: /^recover/i }))
+    })
+    await waitFor(() => expect(document.title).toContain('House'))
+    vi.mocked(fakeFileHost.save).mockResolvedValue({ name: 'House.hew', format: 'hew', handle })
+    triggerSave()
+    await waitFor(() => expect(fakeFileHost.save).toHaveBeenCalledOnce())
+    expect(vi.mocked(fakeFileHost.save).mock.calls[0][1]?.handle).toEqual(handle)
+  })
+
+  it('autosave records the Locus binding beside the snapshot', async () => {
+    history.replaceState(null, '', '/#open=n1')
+    await renderAndLoad()
+    await screen.findByText('House.hew')
+    vi.useFakeTimers()
+    try {
+      ;(mockScene as Record<string, unknown>).scene_undo = () => ({ free: () => { /* no-op */ } })
+      act(() => (window as unknown as { __hew_test: { undo(): void } }).__hew_test.undo())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_INTERVAL_MS)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(recoveryState.write).toHaveBeenCalled()
+    const meta = recoveryState.write.mock.calls.at(-1)?.[1] as { locus?: unknown }
+    expect(meta.locus).toEqual(handle)
   })
 })
