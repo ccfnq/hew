@@ -11,11 +11,9 @@
  * because no click opened it) asks the person to sign in from a click, then
  * runs the same step again; declining makes the open or save a cancel.
  *
- * A save uploads the bytes once and names that upload in the write. The
- * write is retried with the same upload while Locus answers that its storage
- * is unavailable, the file is busy, or the user is throttled, up to
- * `WRITE_ATTEMPTS` sends in all. A `StaleSaveError` (the file moved on since
- * it was opened) is never retried; it reaches the caller unchanged.
+ * A save uploads the bytes once and names that upload in the write, which
+ * `retryWrite` sends. A `StaleSaveError` (the file moved on since it was
+ * opened) is never retried; it reaches the caller unchanged.
  *
  * A `.skp` in Locus is never written: its Save writes `<name>.hew` beside it
  * (`saveFormat`), and a different `.hew` already there makes the save stale.
@@ -31,14 +29,12 @@ import { isLocusHandle, type LocusHandle } from './locusHandle'
 import type { LocusFolderLevel } from '../locus/bootEntry'
 import { WebFileHost } from './webFileHost'
 import {
-  BusyError,
   LocusRequestError,
   NameTakenError,
-  RateLimitedError,
   SignInRequiredError,
   StaleSaveError,
-  UnavailableError,
   locusFetch,
+  retryWrite,
   uploadModel,
 } from '../locus/api'
 
@@ -66,11 +62,6 @@ export interface LocusFileHostDeps {
   requestSignIn: () => Promise<boolean>
 }
 
-/** How many times a write is sent before an unavailable or busy Locus is reported. */
-export const WRITE_ATTEMPTS = 4
-/** The wait between write attempts after Locus was unavailable or busy. */
-export const WRITE_RETRY_BACKOFF_MS = 2000
-
 /** How many names `saveCopy` tries, `(copy)` to `(copy N)`, before the name taken is reported. */
 export const COPY_NAME_ATTEMPTS = 20
 
@@ -80,8 +71,6 @@ export function copyName(name: string, format: DocFormat, n: number): string {
   const suffix = n === 1 ? ' (copy)' : ` (copy ${n})`
   return stripKnownExtension(name) + suffix + extensionFor(format)
 }
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The person declined to sign in: the operation ends as a cancel. */
 const DECLINED = Symbol('declined')
@@ -308,25 +297,16 @@ export class LocusFileHost implements FileHost {
     }
   }
 
-  /**
-   * Sends a save's write, again with the same body while Locus is unavailable,
-   * busy or throttling, up to `WRITE_ATTEMPTS` sends. Returns the JSON answer.
-   */
+  /** Sends a save's write (`retryWrite`). Returns the JSON answer. */
   private async write(path: string, method: 'PUT' | 'POST', body: Record<string, unknown>): Promise<unknown> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        const res = await locusFetch(path, {
-          method,
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(body),
-        })
-        return (await res.json()) as unknown
-      } catch (err) {
-        const retryable = err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError
-        if (!retryable || attempt >= WRITE_ATTEMPTS) throw err
-        await sleep(err instanceof RateLimitedError ? err.retryAfter * 1000 : WRITE_RETRY_BACKOFF_MS)
-      }
-    }
+    const res = await retryWrite(() =>
+      locusFetch(path, {
+        method,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    )
+    return (await res.json()) as unknown
   }
 
   /** Runs `step`; when it needs a sign-in, asks for one and runs it again. */

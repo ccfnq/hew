@@ -5,11 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { COPY_NAME_ATTEMPTS, LocusFileHost, WRITE_ATTEMPTS, copyName, type LocusPickResult } from './locusFileHost'
+import { COPY_NAME_ATTEMPTS, LocusFileHost, copyName, type LocusPickResult } from './locusFileHost'
 import { isLocusHandle, type LocusHandle } from './locusHandle'
 import { WebFileHost } from './webFileHost'
 import type { FileRef } from './fileHost'
-import { NameTakenError, StaleSaveError, UnavailableError } from '../locus/api'
+import { NameTakenError, StaleSaveError, UnavailableError, WRITE_ATTEMPTS } from '../locus/api'
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })

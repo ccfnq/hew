@@ -203,8 +203,14 @@ function openSignInPopup(): Promise<void> {
  * through the popup (unless a sign-in already finished since the request
  * was sent) and retries once; any other non-2xx answer is thrown as one of
  * this module's errors. The request is not retried for anything else.
+ * `prompt: false` is for a request nobody asked for (a background poll): a
+ * 401 is thrown as `SignInRequiredError` without opening the popup.
  */
-export async function locusFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function locusFetch(
+  path: string,
+  init: RequestInit = {},
+  { prompt = true }: { prompt?: boolean } = {},
+): Promise<Response> {
   if (!path.startsWith('/')) {
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
     throw new LocusRequestError(0, `A Locus API path must start with "/": ${path}`)
@@ -213,6 +219,7 @@ export async function locusFetch(path: string, init: RequestInit = {}): Promise<
   const sentAt = signInGeneration
   let res = await send()
   if (res.status === 401) {
+    if (!prompt) throw new SignInRequiredError()
     if (signInGeneration === sentAt) await signInToLocus()
     res = await send()
     if (res.status === 401) throw new SignInRequiredError()
@@ -263,6 +270,29 @@ function isTransient(err: unknown): boolean {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** How many times a write is sent before an unavailable, busy or throttling Locus is reported. */
+export const WRITE_ATTEMPTS = 4
+/** The wait between write attempts after Locus was unavailable or busy. */
+export const WRITE_RETRY_BACKOFF_MS = 2000
+
+/**
+ * Sends a write, and sends it again while Locus is unavailable, the file is
+ * busy, or the user is throttled (after its Retry-After), up to
+ * `WRITE_ATTEMPTS` sends in all. `send` names the same upload each time, so
+ * nothing is uploaded again. Every other refusal is thrown at once.
+ */
+export async function retryWrite<T>(send: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await send()
+    } catch (err) {
+      const retryable = err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError
+      if (!retryable || attempt >= WRITE_ATTEMPTS) throw err
+      await sleep(err instanceof RateLimitedError ? err.retryAfter * 1000 : WRITE_RETRY_BACKOFF_MS)
+    }
+  }
+}
 
 /**
  * Uploads a model's bytes and returns the upload id a save names. The parts

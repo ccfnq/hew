@@ -20,7 +20,10 @@ import {
   StaleSaveError,
   UPLOAD_PART_BYTES,
   UnavailableError,
+  WRITE_ATTEMPTS,
+  WRITE_RETRY_BACKOFF_MS,
   locusFetch,
+  retryWrite,
   uploadModel,
 } from './api'
 
@@ -95,6 +98,13 @@ describe('locusFetch', () => {
     openMock.mockReturnValue(null)
     fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
     await expect(locusFetch('/me')).rejects.toBeInstanceOf(SignInRequiredError)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('without a prompt, a 401 rejects with SignInRequiredError and opens no popup', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+    await expect(locusFetch('/library/changes?since=1', {}, { prompt: false })).rejects.toBeInstanceOf(SignInRequiredError)
+    expect(openMock).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
@@ -429,5 +439,38 @@ describe('uploadModel', () => {
       .mockResolvedValueOnce(json({ message: 'Part is empty or exceeds the declared size.' }, 422))
     await expect(uploadModel(new Uint8Array(10), 'a.hew')).rejects.toBeInstanceOf(LocusRequestError)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('retryWrite', () => {
+  it('sends again after busy, a throttle (after its Retry-After) and unavailable, then answers', async () => {
+    vi.useFakeTimers()
+    const send = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new BusyError('busy'))
+      .mockRejectedValueOnce(new RateLimitedError('slow down', 7))
+      .mockRejectedValueOnce(new UnavailableError(503, 'down'))
+      .mockResolvedValueOnce('saved')
+    const pending = retryWrite(send)
+    await vi.advanceTimersByTimeAsync(WRITE_RETRY_BACKOFF_MS)
+    expect(send).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(7000 - 1)
+    expect(send).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1 + WRITE_RETRY_BACKOFF_MS)
+    expect(await pending).toBe('saved')
+    expect(send).toHaveBeenCalledTimes(4)
+  })
+
+  it('gives up after WRITE_ATTEMPTS sends, and never resends any other refusal', async () => {
+    vi.useFakeTimers()
+    const down = vi.fn<() => Promise<string>>().mockRejectedValue(new UnavailableError(503, 'down'))
+    const outcome = expect(retryWrite(down)).rejects.toBeInstanceOf(UnavailableError)
+    await vi.advanceTimersByTimeAsync(WRITE_RETRY_BACKOFF_MS * WRITE_ATTEMPTS)
+    await outcome
+    expect(down).toHaveBeenCalledTimes(WRITE_ATTEMPTS)
+
+    const stale = vi.fn<() => Promise<string>>().mockRejectedValue(new StaleSaveError('stale', 'r2', null, null, null))
+    await expect(retryWrite(stale)).rejects.toBeInstanceOf(StaleSaveError)
+    expect(stale).toHaveBeenCalledOnce()
   })
 })
