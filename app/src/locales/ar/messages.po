@@ -2131,6 +2131,7 @@ msgid "cancel"
 msgstr "إلغاء"
 
 #: src/health/healthCopy.ts
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
@@ -2323,6 +2324,10 @@ msgstr ""
 #: src/panels/MaterialPalette.tsx
 msgid "Choose an image file first."
 msgstr "اختر ملف صورة أولا."
+
+#: src/locus/LocusNameDialog.tsx
+msgid "Choose another folder…"
+msgstr ""
 
 #: src/health/healthCopy.ts
 msgid "Choose at least one step."
@@ -7004,6 +7009,7 @@ msgid "n-gon"
 msgstr "مضلّع n"
 
 #. Library list column header
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -7012,6 +7018,7 @@ msgstr "مضلّع n"
 msgid "Name"
 msgstr "الاسم"
 
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 msgid "Name the model"
 msgstr ""
@@ -9442,6 +9449,7 @@ msgid "Sample models"
 msgstr "نماذج تجريبية"
 
 #: src/i18n/nativeMenu.ts
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9569,6 +9577,7 @@ msgstr "فشل الحفظ في المكتبة: {reason}"
 msgid "Save to Library…"
 msgstr "حفظ في المكتبة…"
 
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 msgid "Save to Locus"
 msgstr ""
@@ -12059,6 +12068,10 @@ msgstr "هذا النموذج أكبر من أن يعمل عليه Hew"
 
 #: src/panels/StaleSaveDialog.tsx
 msgid "This model was saved by someone else"
+msgstr ""
+
+#: src/App.tsx
+msgid "This model was updated since you last opened it."
 msgstr ""
 
 #: src/kernelErrors.ts

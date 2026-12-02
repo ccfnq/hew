@@ -2174,6 +2174,7 @@ msgid "cancel"
 msgstr "cancel"
 
 #: src/health/healthCopy.ts
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
@@ -2366,6 +2367,10 @@ msgstr "Choose a model to open"
 #: src/panels/MaterialPalette.tsx
 msgid "Choose an image file first."
 msgstr "Choose an image file first."
+
+#: src/locus/LocusNameDialog.tsx
+msgid "Choose another folder…"
+msgstr "Choose another folder…"
 
 #: src/health/healthCopy.ts
 msgid "Choose at least one step."
@@ -7084,6 +7089,7 @@ msgid "n-gon"
 msgstr "n-gon"
 
 #. Library list column header
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
@@ -7097,6 +7103,7 @@ msgstr "Name"
 #~ msgid "Name (all copies)"
 #~ msgstr "Name (all copies)"
 
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 msgid "Name the model"
 msgstr "Name the model"
@@ -9555,6 +9562,7 @@ msgid "Sample models"
 msgstr "Sample models"
 
 #: src/i18n/nativeMenu.ts
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
@@ -9682,6 +9690,7 @@ msgstr "Save to Library failed: {reason}"
 msgid "Save to Library…"
 msgstr "Save to Library…"
 
+#: src/locus/LocusNameDialog.tsx
 #: src/locus/LocusPickerDialog.tsx
 msgid "Save to Locus"
 msgstr "Save to Locus"
@@ -12233,6 +12242,10 @@ msgstr "This model is too large for Hew to work on"
 #: src/panels/StaleSaveDialog.tsx
 msgid "This model was saved by someone else"
 msgstr "This model was saved by someone else"
+
+#: src/App.tsx
+msgid "This model was updated since you last opened it."
+msgstr "This model was updated since you last opened it."
 
 #: src/kernelErrors.ts
 #: src/lock/lockModel.ts
