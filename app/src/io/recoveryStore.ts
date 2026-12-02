@@ -14,7 +14,7 @@
 import type { DocSessionState } from './documentSession'
 import type { DocFormat } from './fileHost'
 import { normalizeDocFormat } from './docFormat'
-import { isLocusHandle, type LocusHandle } from './locusHandle'
+import { isWholeLocusHandle, type LocusHandle } from './locusHandle'
 
 /** Metadata describing one autosaved recovery snapshot. */
 export interface RecoveryMeta {
@@ -44,17 +44,6 @@ export function normalizeRecoveryMeta(
   const meta: RecoveryMeta = { ...rest, format: normalizeDocFormat(raw.format) }
   if (isWholeLocusHandle(locus)) meta.locus = locus
   return meta
-}
-
-function isWholeLocusHandle(value: unknown): value is LocusHandle {
-  if (!isLocusHandle(value)) return false
-  const { nodeId, folderId, parentId, revision } = value as unknown as Record<string, unknown>
-  return (
-    typeof nodeId === 'string' &&
-    typeof folderId === 'string' &&
-    typeof revision === 'string' &&
-    (parentId === null || typeof parentId === 'string')
-  )
 }
 
 /** A recovery snapshot read back from storage. */

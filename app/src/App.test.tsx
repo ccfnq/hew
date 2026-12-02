@@ -2293,7 +2293,7 @@ describe('App — unified Open dialog', () => {
     triggerOpen()
 
     await waitFor(() => expect(mockScene.load).toHaveBeenCalledWith(new Uint8Array([7, 7, 7])))
-    expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(new Uint8Array([7, 7, 7]), 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', undefined)
+    expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(new Uint8Array([7, 7, 7]), 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', null)
   })
 
   it('a picked .stl file routes through the same units chooser as File ▸ Import…', async () => {
@@ -2835,7 +2835,7 @@ describe('App — unified Open dialog', () => {
         expect(await liveBridge.runOp!('revert', {})).toEqual({ ok: true })
         expect(screen.queryByRole('dialog', { name: /revert to saved/i })).not.toBeInTheDocument()
         expect(recoveryState.clear).toHaveBeenCalled()
-        expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(savedBytes, 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', undefined)
+        expect(vi.mocked(recordRecent)).toHaveBeenCalledWith(savedBytes, 'my-house.hew', 'open', undefined, undefined, undefined, 'hew', null)
       })
 
       it('reads a desktop path with read_file and pushes it to the recents list', async () => {
