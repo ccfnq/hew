@@ -133,8 +133,14 @@ function writeRecent(place: Place): void {
 }
 
 /** `.hew` or `.skp`: the extension Save As already chose, carried by the suggested name. */
-function saveExtension(suggestedName: string | undefined): string {
+export function saveExtension(suggestedName: string | undefined): string {
   return /\.skp$/i.test(suggestedName ?? '') ? '.skp' : '.hew'
+}
+
+/** The file name a typed name saves as, with `extension`; null when nothing was typed. */
+export function savedName(typed: string, extension: string): string | null {
+  const stem = stripKnownExtension(typed.trim())
+  return stem === '' ? null : stem + extension
 }
 
 const DAY_MS = 24 * 3600 * 1000
@@ -260,6 +266,39 @@ const HINT_STYLE: React.CSSProperties = { flex: 1, fontSize: 'var(--font-size-bo
 
 const CONFIRM_DISABLED_STYLE: React.CSSProperties = { ...CONFIRM_BUTTON_STYLE, opacity: 0.5, cursor: 'default' }
 
+/** The name a model saves under, with its extension beside it; shared by every Locus save prompt. */
+export function LocusNameField({
+  inputRef,
+  value,
+  onChange,
+  extension,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>
+  value: string
+  onChange: (value: string) => void
+  extension: string
+}) {
+  const { t } = useLingui()
+  return (
+    <label style={NAME_ROW_STYLE}>
+      <span style={NAME_LABEL_STYLE}>
+        <Trans>Name</Trans>
+      </span>
+      <span style={{ ...FIELD_STYLE, flex: 1 }}>
+        <input
+          ref={inputRef}
+          style={INPUT_STYLE}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          data-locus-name=""
+          aria-label={t`Name`}
+        />
+        <span style={{ fontSize: 'var(--font-size-menu-item, 13px)' }}>{extension}</span>
+      </span>
+    </label>
+  )
+}
+
 export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, requestSignIn }: LocusPickerDialogProps) {
   const { t } = useLingui()
   const saving = mode === 'save'
@@ -358,7 +397,7 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
   /** The rows on screen answer what was typed: Enter may act on them. */
   const listed = listing.state === 'ready' && (place !== null || query === search)
   const inFolder = place !== null
-  const nameStem = stripKnownExtension(name.trim())
+  const fileName = savedName(name, extension)
 
   const choose = useCallback(
     (result: LocusPickResult, at: Place) => {
@@ -369,9 +408,9 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
   )
 
   const save = useCallback(() => {
-    if (place === null || nameStem === '') return
-    choose({ folderId: place.folderId, parentId, name: nameStem + extension }, place)
-  }, [place, parentId, nameStem, extension, choose])
+    if (place === null || fileName === null) return
+    choose({ folderId: place.folderId, parentId, name: fileName }, place)
+  }, [place, parentId, fileName, choose])
 
   const activate = useCallback(
     (row: Row) => {
@@ -485,7 +524,7 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
   const currentScope = place?.owner.folders.find((folder) => folder.id === place.folderId)?.scope
   const currentScopeLabel = currentScope === undefined ? undefined : scopeLabel(currentScope)
   const heading = saving ? t`Save to Locus` : t`Open from Locus`
-  const confirmDisabled = saving ? !inFolder || nameStem === '' : pickedFile === undefined
+  const confirmDisabled = saving ? !inFolder || fileName === null : pickedFile === undefined
   const confirmReason = saving
     ? !inFolder
       ? t`Choose a job folder to save in`
@@ -633,24 +672,7 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
           </div>
         </div>
 
-        {saving && (
-          <label style={NAME_ROW_STYLE}>
-            <span style={NAME_LABEL_STYLE}>
-              <Trans>Name</Trans>
-            </span>
-            <span style={{ ...FIELD_STYLE, flex: 1 }}>
-              <input
-                ref={nameRef}
-                style={INPUT_STYLE}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                data-locus-name=""
-                aria-label={t`Name`}
-              />
-              <span style={{ fontSize: 'var(--font-size-menu-item, 13px)' }}>{extension}</span>
-            </span>
-          </label>
-        )}
+        {saving && <LocusNameField inputRef={nameRef} value={name} onChange={setName} extension={extension} />}
 
         <div style={FOOTER_STYLE}>
           <span style={HINT_STYLE}>{confirmDisabled ? confirmReason : ''}</span>
