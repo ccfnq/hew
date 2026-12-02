@@ -46,7 +46,8 @@ export const PART_THROTTLE_WAITS = 5
 const RETRY_AFTER_DEFAULT_S = 5
 const RETRY_AFTER_MAX_S = 60
 
-/** A refusal or failure answered by Locus (or the host in front of it). */
+/** A refusal or failure answered by Locus (or the host in front of it).
+ *  `status` is 0 for a request refused before it was sent. */
 export class LocusRequestError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -146,7 +147,8 @@ let signInGeneration = 0
  * Opens the sign-in popup and resolves once it reports success. Concurrent
  * callers share one popup. Rejects with `SignInRequiredError` when the
  * browser blocks the popup (it was not opened from a user gesture), the
- * user closes it without signing in, or `SIGN_IN_TIMEOUT_MS` passes.
+ * user closes it without signing in, or `SIGN_IN_TIMEOUT_MS` passes (which
+ * closes the popup).
  */
 export function signInToLocus(): Promise<void> {
   pendingSignIn ??= openSignInPopup()
@@ -187,7 +189,10 @@ function openSignInPopup(): Promise<void> {
       if (seenClosed) finish(false)
       else seenClosed = popup.closed
     }, POPUP_POLL_MS)
-    const timeout = setTimeout(() => finish(false), SIGN_IN_TIMEOUT_MS)
+    const timeout = setTimeout(() => {
+      popup.close()
+      finish(false)
+    }, SIGN_IN_TIMEOUT_MS)
     window.addEventListener('message', onMessage)
   })
 }
@@ -201,7 +206,7 @@ function openSignInPopup(): Promise<void> {
 export async function locusFetch(path: string, init: RequestInit = {}): Promise<Response> {
   if (!path.startsWith('/')) {
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
-    throw new TypeError(`A Locus API path must start with "/": ${path}`)
+    throw new LocusRequestError(0, `A Locus API path must start with "/": ${path}`)
   }
   const send = (): Promise<Response> => fetch(LOCUS_API_PREFIX + path, { ...init, credentials: 'same-origin' })
   const sentAt = signInGeneration

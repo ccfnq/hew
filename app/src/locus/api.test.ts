@@ -205,7 +205,11 @@ describe('locusFetch', () => {
   })
 
   it('refuses a path that does not start with a slash', async () => {
-    await expect(locusFetch('me')).rejects.toThrow(/start with/)
+    const err = await locusFetch('me').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(LocusRequestError)
+    expect(err).not.toBeInstanceOf(TypeError)
+    expect((err as LocusRequestError).message).toMatch(/start with/)
+    expect((err as LocusRequestError).status).toBe(0)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -287,7 +291,8 @@ describe('locusFetch', () => {
     vi.useFakeTimers()
     const add = vi.spyOn(window, 'addEventListener')
     const remove = vi.spyOn(window, 'removeEventListener')
-    openMock.mockReturnValue(fakePopup())
+    const popup = fakePopup()
+    openMock.mockReturnValue(popup)
     fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
     let rejected = false
     const outcome = locusFetch('/me').catch((e: unknown) => {
@@ -297,8 +302,10 @@ describe('locusFetch', () => {
     await vi.waitFor(() => expect(openMock).toHaveBeenCalledOnce())
     await vi.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS - 1000)
     expect(rejected).toBe(false)
+    expect(popup.closed).toBe(false)
     await vi.advanceTimersByTimeAsync(1000)
     expect(await outcome).toBeInstanceOf(SignInRequiredError)
+    expect(popup.closed).toBe(true)
     const listener = add.mock.calls.find(([type]) => type === 'message')?.[1]
     expect(remove).toHaveBeenCalledWith('message', listener)
     expect(vi.getTimerCount()).toBe(0)
