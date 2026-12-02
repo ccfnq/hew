@@ -14,6 +14,7 @@
 import type { DocSessionState } from './documentSession'
 import type { DocFormat } from './fileHost'
 import { normalizeDocFormat } from './docFormat'
+import { isLocusHandle, type LocusHandle } from './locusHandle'
 
 /** Metadata describing one autosaved recovery snapshot. */
 export interface RecoveryMeta {
@@ -28,12 +29,32 @@ export interface RecoveryMeta {
    * whose source is stored beside the snapshot). Records written before this
    * field existed read back as `'hew'` — see `normalizeRecoveryMeta`. */
   format: DocFormat
+  /** The Locus file the document was bound to, so a recovered document saves
+   * back to it. Absent for any other document. */
+  locus?: LocusHandle
 }
 
 /** Bring a parsed (possibly older) RecoveryMeta record up to the current
- * shape: a missing or unrecognized `format` becomes `'hew'`. */
-export function normalizeRecoveryMeta(raw: Omit<RecoveryMeta, 'format'> & { format?: unknown }): RecoveryMeta {
-  return { ...raw, format: normalizeDocFormat(raw.format) }
+ * shape: a missing or unrecognized `format` becomes `'hew'`, and a `locus`
+ * that is not a whole Locus handle is dropped. */
+export function normalizeRecoveryMeta(
+  raw: Omit<RecoveryMeta, 'format' | 'locus'> & { format?: unknown; locus?: unknown },
+): RecoveryMeta {
+  const { locus, ...rest } = raw
+  const meta: RecoveryMeta = { ...rest, format: normalizeDocFormat(raw.format) }
+  if (isWholeLocusHandle(locus)) meta.locus = locus
+  return meta
+}
+
+function isWholeLocusHandle(value: unknown): value is LocusHandle {
+  if (!isLocusHandle(value)) return false
+  const { nodeId, folderId, parentId, revision } = value as unknown as Record<string, unknown>
+  return (
+    typeof nodeId === 'string' &&
+    typeof folderId === 'string' &&
+    typeof revision === 'string' &&
+    (parentId === null || typeof parentId === 'string')
+  )
 }
 
 /** A recovery snapshot read back from storage. */

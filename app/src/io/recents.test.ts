@@ -390,3 +390,29 @@ describe('recordRecent / listRecents — thumbnail', () => {
     expect('thumbnail' in all[0]).toBe(false)
   })
 })
+
+describe('recordRecent / listRecents — Locus binding', () => {
+  const locus = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: null, revision: 'r1' } as const
+
+  it('round-trips the Locus handle, as an object', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', locus)
+    const all = await listRecents(idb)
+    expect(all[0].locus).toEqual(locus)
+  })
+
+  it('a later record of the same bytes without one keeps it', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', locus)
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, 4, 'data:image/jpeg;base64,ZZZ')
+    const all = await listRecents(idb)
+    expect(all).toHaveLength(1)
+    expect(all[0].locus).toEqual(locus)
+  })
+
+  it('omits it when not passed', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb)
+    expect('locus' in (await listRecents(idb))[0]).toBe(false)
+  })
+})
