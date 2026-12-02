@@ -89,15 +89,13 @@ function parentOf(place: NonNullable<Place>): string | null {
 /* oxlint-disable lingui/no-unlocalized-strings -- API paths */
 async function listOwners(search: string): Promise<LocusOwner[]> {
   const query = search === '' ? '' : `?search=${encodeURIComponent(search)}`
-  const res = await locusFetch(`/owners${query}`, { headers: { Accept: 'application/json' } })
+  const res = await locusFetch(`/owners${query}`)
   return (await res.json()) as LocusOwner[]
 }
 
 async function listNodes(folderId: string, parentId: string | null): Promise<LocusNode[]> {
   const query = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`
-  const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`, {
-    headers: { Accept: 'application/json' },
-  })
+  const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`)
   return (await res.json()) as LocusNode[]
 }
 /* oxlint-enable lingui/no-unlocalized-strings */

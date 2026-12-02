@@ -302,7 +302,7 @@ export class LocusFileHost implements FileHost {
     const res = await retryWrite(() =>
       locusFetch(path, {
         method,
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
     )
@@ -319,6 +319,16 @@ export class LocusFileHost implements FileHost {
         if (!(await this.deps.requestSignIn())) return DECLINED
       }
     }
+  }
+}
+
+/** A file name from `X-Name`, which Locus percent-encodes (a header is Latin-1 on the wire). */
+function headerName(value: string | null): string | null {
+  if (value === null || value === '') return null
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
   }
 }
 
@@ -342,7 +352,7 @@ async function readFile(nodeId: string): Promise<{
   return {
     bytes: new Uint8Array(await res.arrayBuffer()),
     revision,
-    name: res.headers.get('X-Name') ?? 'Untitled.hew',
+    name: headerName(res.headers.get('X-Name')) ?? 'Untitled.hew',
     folderId: folderId === '' ? null : folderId,
     parentId: parentId === null || parentId === '' ? null : parentId,
   }
@@ -354,9 +364,7 @@ async function readFile(nodeId: string): Promise<{
  *  case-insensitively as Locus matches names; null if none. */
 async function fileNamed(folderId: string, parentId: string | null, name: string): Promise<string | null> {
   const query = parentId === null ? '' : `?parent=${encodeURIComponent(parentId)}`
-  const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`, {
-    headers: { Accept: 'application/json' },
-  })
+  const res = await locusFetch(`/folders/${encodeURIComponent(folderId)}/nodes${query}`)
   const nodes = (await res.json()) as Array<{ id: string; name: string; is_folder: boolean }>
   const wanted = name.toLowerCase()
   return nodes.find((node) => !node.is_folder && node.name.toLowerCase() === wanted)?.id ?? null
@@ -364,7 +372,7 @@ async function fileNamed(folderId: string, parentId: string | null, name: string
 
 /** A file's newest revision, who saved it and when, from `GET files/{id}/revisions`. */
 async function newestRevision(nodeId: string): Promise<{ id: string; savedAt: string | null; savedBy: string | null }> {
-  const res = await locusFetch(`/files/${encodeURIComponent(nodeId)}/revisions`, { headers: { Accept: 'application/json' } })
+  const res = await locusFetch(`/files/${encodeURIComponent(nodeId)}/revisions`)
   const newest = ((await res.json()) as { revisions?: Array<{ id?: unknown; modified_at?: unknown; saved_by?: unknown }> })
     .revisions?.[0]
   const id = newest?.id

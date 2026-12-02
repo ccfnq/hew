@@ -181,6 +181,16 @@ describe('openNode', () => {
     expect(opened).toEqual({ kind: 'hew', name: 'House.hew', bytes: new Uint8Array([7]), handle: { ...handle, revision: 'r3' } })
   })
 
+  it('decodes a percent-encoded non-ASCII name', async () => {
+    fetchMock.mockResolvedValueOnce(located([7], 'r3', 'Smith%20%E2%80%93%20Deck%E2%80%AF2.skp', 'f1', 'p1'))
+    expect(await host.openNode('n1')).toMatchObject({ name: 'Smith – Deck 2.skp' })
+  })
+
+  it('keeps a name that is not valid percent-encoding as sent', async () => {
+    fetchMock.mockResolvedValueOnce(located([7], 'r3', '100%.hew', 'f1', 'p1'))
+    expect(await host.openNode('n1')).toMatchObject({ name: '100%.hew' })
+  })
+
   it('binds a .skp at the folder top, with no parent', async () => {
     fetchMock.mockResolvedValueOnce(located([1], 'r1', 'Deck.skp', 'f1', ''))
     expect(await host.openNode('n2')).toMatchObject({

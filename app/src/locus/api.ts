@@ -2,7 +2,8 @@
  * The editor's client for Locus's modelling API, served same-origin at
  * `/locus/api/*` by the host that serves the editor (LOCUS.md).
  *
- * `locusFetch` sends the session cookie and, when the host answers 401
+ * `locusFetch` sends the session cookie and `Accept: application/json` (so
+ * Locus answers an error as JSON, never an HTML page), and, when the host answers 401
  * (signed out), signs in through a popup at `/__auth/start?popup=1` and
  * retries the request once. Every other refusal is thrown as a typed error
  * so the caller can choose its wording and retry policy:
@@ -12,7 +13,7 @@
  *   after a short wait).
  * - `ForbiddenError` (403): its message is Locus's own sentence.
  * - `RateLimitedError` (429): retryable after its `retryAfter` seconds.
- * - `UnavailableError` (502, 503, 504): Locus or its storage could not be
+ * - `UnavailableError` (502–504, Cloudflare's 520–527): Locus or its storage could not be
  *   reached. An upload id stays valid, so the write is retried with the same
  *   id rather than re-uploading.
  * - `LocusRequestError` (anything else, 422 and 404 included), the base of
@@ -215,7 +216,10 @@ export async function locusFetch(
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error, not shown to users
     throw new LocusRequestError(0, `A Locus API path must start with "/": ${path}`)
   }
-  const send = (): Promise<Response> => fetch(LOCUS_API_PREFIX + path, { ...init, credentials: 'same-origin' })
+  const headers = new Headers(init.headers)
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
+  headers.set('Accept', 'application/json')
+  const send = (): Promise<Response> => fetch(LOCUS_API_PREFIX + path, { ...init, headers, credentials: 'same-origin' })
   const sentAt = signInGeneration
   let res = await send()
   if (res.status === 401) {
@@ -260,8 +264,13 @@ async function refusal(res: Response): Promise<LocusRequestError> {
   if (res.status === 403) return new ForbiddenError(message)
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name
   if (res.status === 429) return new RateLimitedError(message, retryAfterSeconds(res.headers.get('Retry-After')))
-  if (res.status === 502 || res.status === 503 || res.status === 504) return new UnavailableError(res.status, message)
+  if (isUnavailableStatus(res.status)) return new UnavailableError(res.status, message)
   return new LocusRequestError(res.status, message)
+}
+
+/** 502–504 from the host or Locus, and Cloudflare's 520–527 for an origin it could not reach. */
+function isUnavailableStatus(status: number): boolean {
+  return (status >= 502 && status <= 504) || (status >= 520 && status <= 527)
 }
 
 /** A failure worth one more attempt: the network dropped, or Locus answered 5xx. */
@@ -307,7 +316,7 @@ export async function uploadModel(bytes: Uint8Array<ArrayBuffer>, name: string):
   }
   const created = await locusFetch('/uploads', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, size: bytes.byteLength }),
   })
   const { id } = (await created.json()) as { id?: unknown }
@@ -322,7 +331,7 @@ export async function uploadModel(bytes: Uint8Array<ArrayBuffer>, name: string):
     const put = (): Promise<Response> =>
       locusFetch(`/uploads/${encodeURIComponent(id)}/${n}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
+        headers: { 'Content-Type': 'application/octet-stream' },
         body: part,
       })
     let retried = false

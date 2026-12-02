@@ -88,10 +88,14 @@ interface ListedItem {
   revision: string
 }
 
+/** One path segment, encoded fully: `encodeURIComponent` leaves `!'()*` as they are. */
+const encodeSegment = (segment: string): string =>
+  encodeURIComponent(segment).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
 /** The API path of an item: each segment encoded, the folder's slash kept. */
 export function itemPath(fileName: string): string {
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- API path
-  return '/library/' + fileName.split('/').map(encodeURIComponent).join('/')
+  return '/library/' + fileName.split('/').map(encodeSegment).join('/')
 }
 
 const cacheKey = (fileName: string, revision: string): string => `${fileName}@${revision}`
@@ -189,7 +193,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     const res = await fetchLocus(
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- API path
       `/library/changes?since=${since}`,
-      { headers: { Accept: 'application/json' } },
+      {},
       { prompt: false },
     )
     const answer = (await res.json()) as { items?: ListedItem[]; removed?: string[]; now?: number }
@@ -241,7 +245,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
 
     list: async () => {
       const askedAt = Date.now()
-      const res = await signedIn(() => fetchLocus('/library', { headers: { Accept: 'application/json' } }))
+      const res = await signedIn(() => fetchLocus('/library'))
       const items = (await res.json()) as ListedItem[]
       seen = new Map(items.map((i) => [i.file_name, i.revision]))
       since = Math.max(since, askedAt - SINCE_MARGIN_MS)
@@ -277,7 +281,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
           retryWrite(() =>
             fetchLocus(itemPath(fileName), {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
             }),
           ),
@@ -295,7 +299,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     remove: async (fileName) => {
       try {
         await signedIn(() =>
-          retryWrite(() => fetchLocus(itemPath(fileName), { method: 'DELETE', headers: { Accept: 'application/json' } })),
+          retryWrite(() => fetchLocus(itemPath(fileName), { method: 'DELETE' })),
         )
       } catch (err) {
         // An item already gone is removed.
@@ -327,7 +331,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
           retryWrite(() =>
             fetchLocus(`/library/thumbnails/${key}`, {
               method: 'PUT',
-              headers: { 'Content-Type': 'image/png', Accept: 'application/json' },
+              headers: { 'Content-Type': 'image/png' },
               body: new Uint8Array(png),
             }),
           ),

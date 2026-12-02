@@ -345,4 +345,8 @@ describe('LocusLibraryStore', () => {
   it('keeps the slash of a folder in the item path and encodes each segment', () => {
     expect(itemPath('Components/Leg 40x40 #2.hew')).toBe('/library/Components/Leg%2040x40%20%232.hew')
   })
+
+  it('percent-encodes the characters encodeURIComponent leaves, so the path is the same however it is read', () => {
+    expect(itemPath("Components/Pelham's bench (900)!*.hew")).toBe('/library/Components/Pelham%27s%20bench%20%28900%29%21%2A.hew')
+  })
 })

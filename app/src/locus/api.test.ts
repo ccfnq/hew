@@ -199,6 +199,18 @@ describe('locusFetch', () => {
     await expect(locusFetch('/me')).rejects.toBeInstanceOf(UnavailableError)
   })
 
+  it.each([504, 520, 521, 522, 523, 524, 525, 526, 527])('maps %i onto UnavailableError', async (status) => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>origin down</html>', { status }))
+    await expect(locusFetch('/me')).rejects.toBeInstanceOf(UnavailableError)
+  })
+
+  it.each([500, 501, 519, 528])('leaves %i a plain LocusRequestError', async (status) => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status }))
+    const err = await locusFetch('/me').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(LocusRequestError)
+    expect(err).not.toBeInstanceOf(UnavailableError)
+  })
+
   it('maps a 429 onto RateLimitedError with Retry-After in seconds, defaulting to 5 and capped at 60', async () => {
     fetchMock.mockResolvedValueOnce(throttled('12'))
     await expect(locusFetch('/me')).rejects.toMatchObject({ status: 429, retryAfter: 12 })
@@ -221,6 +233,14 @@ describe('locusFetch', () => {
     expect((err as LocusRequestError).message).toMatch(/start with/)
     expect((err as LocusRequestError).status).toBe(0)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('always asks for JSON, keeping the headers the caller set', async () => {
+    fetchMock.mockResolvedValueOnce(json({}, 200))
+    await locusFetch('/files/f1', { method: 'PUT', headers: { 'Content-Type': 'application/json', Accept: 'text/html' } })
+    const headers = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers)
+    expect(headers.get('Accept')).toBe('application/json')
+    expect(headers.get('Content-Type')).toBe('application/json')
   })
 
   it('always sends the session cookie, whatever init says', async () => {
@@ -459,6 +479,15 @@ describe('retryWrite', () => {
     await vi.advanceTimersByTimeAsync(1 + WRITE_RETRY_BACKOFF_MS)
     expect(await pending).toBe('saved')
     expect(send).toHaveBeenCalledTimes(4)
+  })
+
+  it("sends a write again after Cloudflare's 522", async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 522 })).mockResolvedValueOnce(json({ ok: true }, 200))
+    const pending = retryWrite(() => locusFetch('/files/f1', { method: 'PUT' }))
+    await vi.advanceTimersByTimeAsync(WRITE_RETRY_BACKOFF_MS)
+    expect((await pending).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('gives up after WRITE_ATTEMPTS sends, and never resends any other refusal', async () => {
