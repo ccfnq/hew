@@ -15,18 +15,27 @@
  * opens there next time, falling back to the owner list when that folder no
  * longer lists.
  *
- * Escape cancels; Enter opens the selected row (or, in Save, saves); the
- * arrow keys move the selection; the breadcrumbs go back up. Styled like
- * ConfirmDialog.
+ * Escape cancels; Enter opens the selected row (or, in Save, saves) once the
+ * list on screen answers what was typed; the arrow keys move the selection;
+ * the breadcrumbs go back up. Focus starts in the search, the name (Save) or
+ * the list (a restored folder), Tab stays inside the dialog, and focus goes
+ * back where it was on close. Styled like ConfirmDialog.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Trans, useLingui } from '@lingui/react/macro'
 import type { LocusPickOptions, LocusPickResult } from '../io/locusFileHost'
 import { stripKnownExtension } from '../io/docFormat'
-import { formatRelativeTime } from '../i18n/format'
+import { formatRelativeTime, intlLocale } from '../i18n/format'
 import { isComposingKey } from '../input/keyboard'
 import { CubeGlyph, FolderGlyph, SearchGlyph } from '../panels/library/icons'
+import {
+  CANCEL_BUTTON_STYLE,
+  CONFIRM_BUTTON_STYLE,
+  DIALOG_STYLE as CONFIRM_DIALOG_STYLE,
+  HEADING_STYLE,
+  OVERLAY_STYLE,
+} from '../panels/ConfirmDialog'
 import { ForbiddenError, LocusRequestError, SignInRequiredError, locusFetch } from './api'
 
 /** How long the owner search waits after the last key before asking Locus. */
@@ -128,33 +137,24 @@ function saveExtension(suggestedName: string | undefined): string {
   return /\.skp$/i.test(suggestedName ?? '') ? '.skp' : '.hew'
 }
 
-const OVERLAY_STYLE: React.CSSProperties = {
-  position: 'fixed',
-  inset: 0,
-  background: 'var(--backdrop-dim, rgba(0,0,0,0.6))',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 2000,
+const DAY_MS = 24 * 3600 * 1000
+
+/** A row's modified time: "3 hours ago" within a day, else the day it was. */
+function modifiedLabel(atMs: number, now: number): string {
+  if (now - atMs < DAY_MS) return formatRelativeTime(atMs, now)
+  return new Date(atMs).toLocaleDateString(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+/** What Tab moves between inside the dialog, in document order. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- CSS selector
+const TABBABLE = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** ConfirmDialog's card, wide enough for a folder listing. */
 const DIALOG_STYLE: React.CSSProperties = {
-  background: 'var(--surface-overlay, #2a2a2a)',
-  border: '1px solid var(--border-strong, #4a4a4a)',
-  borderRadius: 'var(--radius-control, 6px)',
-  boxShadow: 'var(--shadow-palette, 0 8px 32px rgba(0,0,0,0.6))',
-  padding: '20px 24px',
+  ...CONFIRM_DIALOG_STYLE,
   width: '560px',
+  minWidth: 0,
   maxWidth: 'calc(100vw - 32px)',
-  fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
-  color: 'var(--text-secondary, #ddd)',
-}
-
-const HEADING_STYLE: React.CSSProperties = {
-  fontSize: '15px',
-  fontWeight: 600,
-  color: 'var(--text-primary, #eee)',
-  marginBottom: '12px',
 }
 
 const FIELD_STYLE: React.CSSProperties = {
@@ -205,23 +205,9 @@ const CRUMB_HERE_STYLE: React.CSSProperties = { padding: '2px 4px', color: 'var(
 
 const TABS_STYLE: React.CSSProperties = { display: 'flex', gap: '6px', marginBottom: '8px' }
 
-const TAB_STYLE: React.CSSProperties = {
-  padding: '4px 12px',
-  background: 'var(--surface-input, #444)',
-  color: 'var(--text-secondary, #ddd)',
-  border: '1px solid var(--border-strong, transparent)',
-  borderRadius: 'var(--radius-control, 4px)',
-  fontSize: 'var(--font-size-menu-item, 13px)',
-  fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
-  cursor: 'pointer',
-}
+const TAB_STYLE: React.CSSProperties = { ...CANCEL_BUTTON_STYLE, padding: '4px 12px' }
 
-const TAB_ON_STYLE: React.CSSProperties = {
-  ...TAB_STYLE,
-  background: 'var(--accent-base, #3a5e9e)',
-  color: 'var(--accent-text-strong, #fff)',
-  border: '1px solid transparent',
-}
+const TAB_ON_STYLE: React.CSSProperties = { ...CONFIRM_BUTTON_STYLE, padding: '4px 12px', border: '1px solid transparent' }
 
 const LIST_STYLE: React.CSSProperties = {
   height: '280px',
@@ -272,24 +258,6 @@ const FOOTER_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'center
 
 const HINT_STYLE: React.CSSProperties = { flex: 1, fontSize: 'var(--font-size-body, 12px)', color: 'var(--text-tertiary, #ccc)' }
 
-const CANCEL_BUTTON_STYLE: React.CSSProperties = {
-  padding: '6px 20px',
-  background: 'var(--surface-input, #444)',
-  color: 'var(--text-primary, #eee)',
-  border: '1px solid var(--border-strong, transparent)',
-  borderRadius: 'var(--radius-control, 4px)',
-  fontSize: 'var(--font-size-menu-item, 13px)',
-  fontFamily: 'var(--font-family-ui, system-ui, sans-serif)',
-  cursor: 'pointer',
-}
-
-const CONFIRM_BUTTON_STYLE: React.CSSProperties = {
-  ...CANCEL_BUTTON_STYLE,
-  background: 'var(--accent-base, #3a5e9e)',
-  color: 'var(--accent-text-strong, #fff)',
-  border: 'none',
-}
-
 const CONFIRM_DISABLED_STYLE: React.CSSProperties = { ...CONFIRM_BUTTON_STYLE, opacity: 0.5, cursor: 'default' }
 
 export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, requestSignIn }: LocusPickerDialogProps) {
@@ -306,6 +274,15 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
   const [selected, setSelected] = useState<number | null>(null)
   /** The sign-in prompt is up over the picker: its keys are the prompt's. */
   const signingInRef = useRef(false)
+  // Read during the first render, before anything in the dialog takes focus.
+  const [returnFocus] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const uid = useId()
+  const optionId = (i: number): string => `${uid}-option-${i}`
+  const panelId = `${uid}-panel`
 
   useEffect(() => {
     if (search === query) return
@@ -360,7 +337,26 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
     // `listingKey` names what is listed; `attempt` lists it again.
   }, [listingKey, attempt])
 
+  useEffect(() => () => returnFocus?.focus(), [returnFocus])
+
+  // Focus starts where the person types or reads: the search on the owner
+  // list, the name when saving, else the list. Moving between the owner list
+  // and a folder moves it there again, as does a level change that took the
+  // focused control away (a breadcrumb that is now the current place).
+  const atOwners = place === null
+  const wasAtOwners = useRef<boolean | null>(null)
+  useEffect(() => {
+    const moved = wasAtOwners.current !== atOwners
+    wasAtOwners.current = atOwners
+    const active = document.activeElement
+    if (!moved && active !== null && active !== document.body && dialogRef.current?.contains(active)) return
+    const target = atOwners ? searchRef.current : saving ? nameRef.current : listRef.current
+    target?.focus()
+  }, [listingKey, atOwners, saving])
+
   const rows = listing.state === 'ready' ? listing.rows : []
+  /** The rows on screen answer what was typed: Enter may act on them. */
+  const listed = listing.state === 'ready' && (place !== null || query === search)
   const inFolder = place !== null
   const nameStem = stripKnownExtension(name.trim())
 
@@ -416,12 +412,29 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
         e.preventDefault()
         e.stopPropagation()
         const naming = e.target instanceof HTMLElement && e.target.dataset.locusName !== undefined
-        if (saving && (naming || selectedRow === undefined)) save()
+        if (saving && naming) save()
+        else if (!listed) return
         else if (selectedRow !== undefined) activate(selectedRow)
+        else if (saving) save()
       }
     },
-    [onCancel, rows.length, saving, selectedRow, save, activate],
+    [onCancel, rows.length, saving, selectedRow, save, activate, listed],
   )
+
+  const trapTab = (e: React.KeyboardEvent): void => {
+    if (e.key !== 'Tab' || dialogRef.current === null) return
+    const items = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(TABBABLE))
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
 
   useEffect(() => {
     document.addEventListener('keydown', handleKeyDown)
@@ -468,6 +481,9 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
   }
 
   const now = Date.now()
+  const hasTabs = place !== null && place.owner.folders.length > 1
+  const currentScope = place?.owner.folders.find((folder) => folder.id === place.folderId)?.scope
+  const currentScopeLabel = currentScope === undefined ? undefined : scopeLabel(currentScope)
   const heading = saving ? t`Save to Locus` : t`Open from Locus`
   const confirmDisabled = saving ? !inFolder || nameStem === '' : pickedFile === undefined
   const confirmReason = saving
@@ -478,7 +494,15 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
 
   return (
     <div style={OVERLAY_STYLE} onClick={onCancel}>
-      <div style={DIALOG_STYLE} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={heading}>
+      <div
+        ref={dialogRef}
+        style={DIALOG_STYLE}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={trapTab}
+        role="dialog"
+        aria-modal="true"
+        aria-label={heading}
+      >
         <div style={HEADING_STYLE}>{heading}</div>
 
         <nav style={CRUMBS_STYLE} aria-label={t`Location`}>
@@ -529,18 +553,18 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
               <SearchGlyph />
             </span>
             <input
+              ref={searchRef}
               style={INPUT_STYLE}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t`Search jobs, opportunities and variations`}
               aria-label={t`Search jobs`}
-              autoFocus
             />
           </label>
         )}
 
-        {place !== null && place.owner.folders.length > 1 && (
+        {hasTabs && (
           <div style={TABS_STYLE} role="tablist" aria-label={t`Folder`}>
             {place.owner.folders.map((folder) => (
               <button
@@ -548,6 +572,7 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
                 type="button"
                 role="tab"
                 aria-selected={folder.id === place.folderId}
+                aria-controls={panelId}
                 style={folder.id === place.folderId ? TAB_ON_STYLE : TAB_STYLE}
                 onClick={() => setPlace({ owner: place.owner, folderId: folder.id, trail: [] })}
               >
@@ -557,43 +582,55 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
           </div>
         )}
 
-        <div style={LIST_STYLE} role="listbox" aria-label={heading} aria-busy={listing.state === 'loading'}>
-          {listing.state === 'loading' && (
-            <div style={NOTICE_STYLE}>
-              <Trans>Loading…</Trans>
-            </div>
-          )}
-          {listing.state === 'error' && (
-            <div style={NOTICE_STYLE} role="alert">
-              <span>{errorText(listing.error)}</span>
-              <button type="button" style={CANCEL_BUTTON_STYLE} onClick={() => setAttempt((n) => n + 1)}>
-                <Trans>Try again</Trans>
-              </button>
-            </div>
-          )}
-          {listing.state === 'ready' && rows.length === 0 && <div style={NOTICE_STYLE}>{emptyText()}</div>}
-          {rows.map((row, i) => {
-            const key = row.kind === 'owner' ? `${row.owner.type}:${row.owner.id}` : row.node.id
-            const label = row.kind === 'owner' ? row.owner.label : row.node.name
-            const folder = row.kind === 'owner' || row.node.is_folder
-            const modified = row.kind === 'node' && row.node.modified_at !== null ? Date.parse(row.node.modified_at) : NaN
-            return (
-              <div
-                key={key}
-                role="option"
-                aria-selected={selected === i}
-                ref={selected === i ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
-                style={selected === i ? ROW_SELECTED_STYLE : ROW_STYLE}
-                onClick={() => (folder ? activate(row) : setSelected(i))}
-                onDoubleClick={() => activate(row)}
-              >
-                <span style={GLYPH_STYLE}>{folder ? <FolderGlyph /> : <CubeGlyph />}</span>
-                <span style={ROW_NAME_STYLE}>{label}</span>
-                {row.kind === 'owner' && <span style={ROW_META_STYLE}>{ownerKind(row.owner.type)}</span>}
-                {Number.isFinite(modified) && <span style={ROW_META_STYLE}>{formatRelativeTime(modified, now)}</span>}
+        {/* The panel the folder tabs control; a plain wrapper when there are none. */}
+        <div id={panelId} role={hasTabs ? 'tabpanel' : undefined} aria-label={hasTabs ? currentScopeLabel : undefined}>
+          <div
+            ref={listRef}
+            style={LIST_STYLE}
+            role="listbox"
+            tabIndex={0}
+            aria-label={heading}
+            aria-busy={listing.state === 'loading'}
+            aria-activedescendant={selectedRow === undefined || selected === null ? undefined : optionId(selected)}
+          >
+            {listing.state === 'loading' && (
+              <div style={NOTICE_STYLE}>
+                <Trans>Loading…</Trans>
               </div>
-            )
-          })}
+            )}
+            {listing.state === 'error' && (
+              <div style={NOTICE_STYLE} role="alert">
+                <span>{errorText(listing.error)}</span>
+                <button type="button" style={CANCEL_BUTTON_STYLE} onClick={() => setAttempt((n) => n + 1)}>
+                  <Trans>Try again</Trans>
+                </button>
+              </div>
+            )}
+            {listing.state === 'ready' && rows.length === 0 && <div style={NOTICE_STYLE}>{emptyText()}</div>}
+            {rows.map((row, i) => {
+              const key = row.kind === 'owner' ? `${row.owner.type}:${row.owner.id}` : row.node.id
+              const label = row.kind === 'owner' ? row.owner.label : row.node.name
+              const folder = row.kind === 'owner' || row.node.is_folder
+              const modified = row.kind === 'node' && row.node.modified_at !== null ? Date.parse(row.node.modified_at) : NaN
+              return (
+                <div
+                  key={key}
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={selected === i}
+                  ref={selected === i ? (el) => el?.scrollIntoView?.({ block: 'nearest' }) : undefined}
+                  style={selected === i ? ROW_SELECTED_STYLE : ROW_STYLE}
+                  onClick={() => (folder ? activate(row) : setSelected(i))}
+                  onDoubleClick={() => activate(row)}
+                >
+                  <span style={GLYPH_STYLE}>{folder ? <FolderGlyph /> : <CubeGlyph />}</span>
+                  <span style={ROW_NAME_STYLE}>{label}</span>
+                  {row.kind === 'owner' && <span style={ROW_META_STYLE}>{ownerKind(row.owner.type)}</span>}
+                  {Number.isFinite(modified) && <span style={ROW_META_STYLE}>{modifiedLabel(modified, now)}</span>}
+                </div>
+              )
+            })}
+          </div>
         </div>
 
         {saving && (
@@ -603,12 +640,12 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
             </span>
             <span style={{ ...FIELD_STYLE, flex: 1 }}>
               <input
+                ref={nameRef}
                 style={INPUT_STYLE}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 data-locus-name=""
                 aria-label={t`Name`}
-                autoFocus={place !== null}
               />
               <span style={{ fontSize: 'var(--font-size-menu-item, 13px)' }}>{extension}</span>
             </span>

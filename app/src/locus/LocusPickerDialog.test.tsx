@@ -208,6 +208,132 @@ describe('LocusPickerDialog', () => {
     expect(await screen.findByRole('option', { name: /Smith deck/ })).toBeInTheDocument()
   })
 
+  it('keeps Enter from opening a row until the typed search has listed', async () => {
+    const fetchMock = serve({ '/owners': { status: 200, body: [DECK, SHED] }, '/owners?search=shed': { status: 200, body: [SHED] } })
+    renderPicker()
+    await screen.findByRole('option', { name: /Smith deck/ })
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search jobs' }), { target: { value: 'shed' } })
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search jobs' }), { key: 'Enter' })
+    vi.useRealTimers()
+
+    expect(screen.getByRole('searchbox', { name: 'Search jobs' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/folders/'))).toBe(false)
+  })
+
+  it('shows the answer to the latest search when answers arrive out of order', async () => {
+    const pending = new Map<string, (r: Response) => void>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input).replace('/locus/api', '')
+        if (url === '/owners') return Promise.resolve(json({ status: 200, body: [DECK, SHED] }))
+        return new Promise<Response>((resolve) => pending.set(url, resolve))
+      }),
+    )
+    renderPicker()
+    await screen.findByRole('option', { name: /Smith deck/ })
+
+    vi.useFakeTimers()
+    const box = screen.getByRole('searchbox', { name: 'Search jobs' })
+    fireEvent.change(box, { target: { value: 'smith' } })
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS)
+    })
+    fireEvent.change(box, { target: { value: 'shed' } })
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS)
+    })
+    vi.useRealTimers()
+    expect([...pending.keys()]).toEqual(['/owners?search=smith', '/owners?search=shed'])
+
+    await act(async () => {
+      pending.get('/owners?search=shed')?.(json({ status: 200, body: [SHED] }))
+    })
+    await act(async () => {
+      pending.get('/owners?search=smith')?.(json({ status: 200, body: [DECK] }))
+    })
+
+    expect(screen.getByRole('option', { name: /Brown shed/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Smith deck/ })).toBeNull()
+  })
+
+  it('dates an older file by its day, never a timestamp', async () => {
+    const old: LocusNode = { ...MODEL, modified_at: '2025-03-04T01:00:00Z' }
+    serve({ '/owners': { status: 200, body: [DECK] }, '/folders/fc/nodes': { status: 200, body: [old] } })
+    renderPicker()
+    fireEvent.click(await screen.findByRole('option', { name: /Smith deck/ }))
+
+    const row = await screen.findByRole('option', { name: /Deck\.hew/ })
+    expect(row).toHaveTextContent(/2025/)
+    expect(row.textContent).not.toMatch(/\d:\d\d/)
+  })
+
+  describe('focus', () => {
+    it('starts in the search, in the list of a restored folder, and in the name when saving', async () => {
+      serve({ '/owners': { status: 200, body: [DECK] }, '/folders/fc/nodes': { status: 200, body: [MODEL] } })
+      renderPicker()
+      expect(screen.getByRole('searchbox', { name: 'Search jobs' })).toHaveFocus()
+      fireEvent.click(await screen.findByRole('option', { name: /Smith deck/ }))
+      fireEvent.doubleClick(await screen.findByRole('option', { name: /Deck\.hew/ }))
+      cleanup()
+
+      renderPicker()
+      await screen.findByRole('option', { name: /Deck\.hew/ })
+      expect(screen.getByRole('listbox')).toHaveFocus()
+      cleanup()
+
+      renderPicker({ mode: 'save', suggestedName: 'Untitled.hew' })
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus()
+    })
+
+    it('keeps Tab inside the dialog, and gives focus back on close', async () => {
+      serve({ '/owners': { status: 200, body: [DECK] } })
+      const before = document.createElement('button')
+      document.body.appendChild(before)
+      before.focus()
+      const { unmount } = render(
+        <LocusPickerDialog mode="open" onChoose={vi.fn()} onCancel={vi.fn()} requestSignIn={vi.fn(async () => true)} />,
+      )
+      await screen.findByRole('option', { name: /Smith deck/ })
+
+      const search = screen.getByRole('searchbox', { name: 'Search jobs' })
+      const cancel = screen.getByRole('button', { name: 'Cancel' }) // Open is disabled: Cancel is last
+      cancel.focus()
+      fireEvent.keyDown(cancel, { key: 'Tab' })
+      expect(search).toHaveFocus()
+      fireEvent.keyDown(search, { key: 'Tab', shiftKey: true })
+      expect(cancel).toHaveFocus()
+
+      unmount()
+      expect(before).toHaveFocus()
+      before.remove()
+    })
+
+    it('names the selected row as the list’s active descendant', async () => {
+      serve({ '/owners': { status: 200, body: [DECK, SHED] } })
+      renderPicker()
+      await screen.findByRole('option', { name: /Smith deck/ })
+      fireEvent.keyDown(document, { key: 'ArrowDown' })
+
+      const active = screen.getByRole('listbox').getAttribute('aria-activedescendant')
+      expect(active).toBe(screen.getByRole('option', { name: /Brown shed/ }).id)
+      expect(screen.getByRole('listbox')).toHaveAttribute('tabindex', '0')
+    })
+
+    it('ties the folder tabs to the panel holding the list', async () => {
+      serve({ '/owners': { status: 200, body: [SHED] }, '/folders/fa/nodes': { status: 200, body: [] } })
+      renderPicker()
+      fireEvent.click(await screen.findByRole('option', { name: /Brown shed/ }))
+
+      const tab = await screen.findByRole('tab', { name: 'Client Files' })
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '')
+      expect(panel).toHaveAttribute('role', 'tabpanel')
+      expect(within(panel as HTMLElement).getByRole('listbox')).toBeInTheDocument()
+    })
+  })
+
   it('opens on the last folder chosen, or on the owners when it no longer lists', async () => {
     serve({
       '/owners': { status: 200, body: [DECK] },
