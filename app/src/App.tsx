@@ -4741,6 +4741,10 @@ export default function App() {
     if (fixed !== undefined) {
       format = fixed.format
       compat = takesCompat(format) && skpCompatRef.current
+    } else if (docSessionRef.current.currentRef === null && fileHostRef.current.startsIn?.() === true) {
+      // A model a Locus #new= link started is a native model: its first Save
+      // writes .hew, with only its name asked for.
+      format = 'hew'
     } else if (hasNativeSavePanel() && fileHostRef.current.writeTo !== undefined) {
       try {
         const name = nameForFormat(documentName(docSessionRef.current), initial)

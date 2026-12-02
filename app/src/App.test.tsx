@@ -372,6 +372,7 @@ import { clearKernelStop, getKernelStop, getPanicCapture, KERNEL_PANIC_EVENT } f
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { resetAllChords, setChords } from './keymap/keymap'
 import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
+import { LocusFileHost } from './io/locusFileHost'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -6347,6 +6348,44 @@ describe('App — Locus links, recents and recovery', () => {
       ;(window as unknown as { __hew_test: { addNodeTag: (k: string, i: string, p: string[]) => void } })
         .__hew_test.addNodeTag('object', '1', ['tag'])
     })
+
+  it('#new= first Save asks only for a name, skips the format step, and creates a .hew in the link\'s folder', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url === '/locus/api/uploads') return json({ id: 'u1' }, 201)
+      if (url === '/locus/api/uploads/u1/0') return new Response(null, { status: 204 })
+      if (url === '/locus/api/folders/f1/files' && init?.method === 'POST') return json({ id: 'n9', revision: 'r1' }, 201)
+      return new Response(null, { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(makeFileHost).mockImplementation((opts) => new LocusFileHost({
+      pick: opts!.locus!.pick!,
+      requestSignIn: opts!.locus!.requestSignIn!,
+    }))
+    const scene = mockScene as unknown as { save: () => Uint8Array }
+    const blankSave = scene.save
+    scene.save = () => new Uint8Array([1, 2])
+    try {
+      history.replaceState(null, '', '/#new=f1/')
+      await renderAndLoad()
+      await waitFor(() => expect(location.hash).toBe(''))
+      dirtyIt()
+      triggerSave()
+      const dialog = await screen.findByRole('dialog', { name: 'Save to Locus' })
+      expect(within(dialog).getByRole('button', { name: 'Choose another folder…' })).toBeInTheDocument()
+      expect(screen.queryByRole('radiogroup', { name: 'File format' })).not.toBeInTheDocument()
+      const name = within(dialog).getByRole('textbox', { name: 'Name' })
+      fireEvent.change(name, { target: { value: 'Shed' } })
+      fireEvent.keyDown(name, { key: 'Enter' })
+      await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/locus/api/folders/f1/files')).toBe(true))
+      const create = fetchMock.mock.calls.find(([u]) => u === '/locus/api/folders/f1/files')!
+      expect(JSON.parse(String(create[1]?.body))).toEqual({ upload: 'u1', parent: null, name: 'Shed.hew' })
+      await waitFor(() => expect(document.title).toContain('Shed.hew'))
+    } finally {
+      scene.save = blankSave
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('#open= opens that model once, bound to Locus, and clears the address', async () => {
     history.replaceState(null, '', '/#open=n1')
