@@ -6310,6 +6310,10 @@ msgstr "Gesperrt. Zum Aktualisieren zuerst entsperren."
 msgid "Locked. Unlock it to change it."
 msgstr "Gesperrt. Zum Ändern entsperren."
 
+#: src/locus/SignInDialog.tsx
+msgid "Locus did not finish signing you in. Sign in again, or cancel."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "Loft"
@@ -9165,6 +9169,10 @@ msgid "Revert canceled: the document changed while the file was being read."
 msgstr "Zurücksetzen abgebrochen: Das Dokument hat sich geändert, während die Datei gelesen wurde."
 
 #: src/App.tsx
+msgid "Revert canceled."
+msgstr ""
+
+#: src/App.tsx
 msgid "Revert failed: {message}"
 msgstr "Zurücksetzen fehlgeschlagen: {message}"
 
@@ -10164,6 +10172,14 @@ msgstr "Die Werkzeugleiste auf Symbole verkleinern oder die Werkzeugnamen wieder
 #: src/palette/registry.ts
 msgid "sidebar"
 msgstr "Seitenleiste"
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in"
+msgstr ""
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in to Locus to continue"
+msgstr ""
 
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
@@ -11699,6 +11715,10 @@ msgstr "Diese Kante hat nur auf einer Seite eine Fläche – es gibt nichts, wom
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "Diese Fläche ist gesperrt, daher entsteht ein NEUES Objekt. Bewegen zum Extrudieren, klicken zum Übernehmen – oder einen genauen Abstand eingeben."
 
+#: src/App.tsx
+msgid "This file can't be read again from Locus here."
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "This file can’t be sent."
 msgstr "Diese Datei kann nicht gesendet werden."
@@ -13160,6 +13180,10 @@ msgstr ""
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
 msgstr "Ihr Bibliotheksordner braucht erneut eine Berechtigung."
+
+#: src/locus/SignInDialog.tsx
+msgid "Your Locus session has ended. Sign in to carry on where you were."
+msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Your reply"

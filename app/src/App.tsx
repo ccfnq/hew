@@ -156,6 +156,8 @@ import { writeShellModeOverride } from './shop/shellMode'
 import { listRecents, recordRecent, type RecentEntry } from './io/recents'
 import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
+import { SignInDialog } from './locus/SignInDialog'
+import { isLocusHandle } from './io/locusFileHost'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
 import { NewerDataBar } from './panels/NewerDataBar'
 import { LeftoverDialog } from './panels/LeftoverDialog'
@@ -1252,8 +1254,23 @@ export default function App() {
   }, [])
   // Bytes of a fresh blank scene, captured once after kernel load, used for New.
   const blankBytesRef = useRef<Uint8Array | null>(null)
+  // Everything waiting on the "Sign in to Locus" prompt (the Locus host's
+  // `requestSignIn`); one prompt answers them all.
+  const locusSignInWaitersRef = useRef<Array<(signedIn: boolean) => void>>([])
+  const [locusSignInOpen, setLocusSignInOpen] = useState(false)
   // Stable file host instance.
-  const fileHostRef = useRef(makeFileHost())
+  const fileHostRef = useRef(makeFileHost({
+    requestSignIn: () => new Promise<boolean>((resolve) => {
+      locusSignInWaitersRef.current.push(resolve)
+      setLocusSignInOpen(true)
+    }),
+  }))
+  const settleLocusSignIn = useCallback((signedIn: boolean) => {
+    const waiters = locusSignInWaitersRef.current
+    locusSignInWaitersRef.current = []
+    setLocusSignInOpen(false)
+    for (const resolve of waiters) resolve(signedIn)
+  }, [])
   // The path the native save panel picked for the export under way, which
   // the export writes to instead of asking again (`writeExport`); the last
   // format exported, which the next Export opens on.
@@ -5014,8 +5031,17 @@ export default function App() {
     const depthAtStart = scene.undo_depth()
     const writesAtStart = documentWriteCountRef.current
     let bytes: Uint8Array
+    // The ref the reverted document is bound to: a Locus file moves to the
+    // revision just read, so its next save starts from it.
+    let revertedRef: FileRef = ref
     try {
-      if (typeof ref.handle === 'string') {
+      if (isLocusHandle(ref.handle)) {
+        const reread = await fileHostRef.current.reread?.(ref)
+        if (reread === undefined) throw new Error(t`This file can't be read again from Locus here.`)
+        if (reread === null) return { ok: false, message: t`Revert canceled.`, shown: true }
+        bytes = reread.bytes
+        revertedRef = reread.ref
+      } else if (typeof ref.handle === 'string') {
         const { invoke } = await import('@tauri-apps/api/core')
         bytes = new Uint8Array(await invoke<ArrayBuffer>('read_file', { path: ref.handle }))
       } else {
@@ -5068,7 +5094,7 @@ export default function App() {
       if (skpOpenStepsRef.current) {
         return { ok: false, message: t`Another file is still opening; try again in a moment.` }
       }
-      landed = await runOpenSkp(scene, { name: ref.name, bytes, handle: ref.handle }, { keepCamera: true, silentReport: true })
+      landed = await runOpenSkp(scene, { name: ref.name, bytes, handle: revertedRef.handle }, { keepCamera: true, silentReport: true })
     } else {
       landed = applyLoadedBytes(
         bytes,
@@ -5076,7 +5102,7 @@ export default function App() {
         { keepCamera: true },
       )
       if (landed) {
-        setDocSession(afterOpen(ref, Date.now()))
+        setDocSession(afterOpen(revertedRef, Date.now()))
         // The same file again: still the Library item being edited.
         if (editing !== null && editing.ref === ref) setLibraryEdit(editing)
       }
@@ -10733,6 +10759,11 @@ export default function App() {
           onChoose={settleSaveFormat}
           onCancel={() => settleSaveFormat(null)}
         />
+      )}
+
+      {/* A Locus open or save waiting on a sign-in only a click can start. */}
+      {locusSignInOpen && (
+        <SignInDialog onSignedIn={() => settleLocusSignIn(true)} onCancel={() => settleLocusSignIn(false)} />
       )}
 
       {/* Non-blocking notice: the SketchUp file could not hold everything

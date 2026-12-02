@@ -268,7 +268,7 @@ export const isTauri: boolean =
  * gets LocusFileHost, with `locus`'s picker and sign-in prompt, and never the
  * browser's own pickers; any other web build gets WebFileHost.
  */
-export function makeFileHost(locus: LocusFileHostDeps = UNWIRED_LOCUS): FileHost {
+export function makeFileHost(locus: Partial<LocusFileHostDeps> = {}): FileHost {
   if (isTauri) {
     // Dynamic import so the web bundle never pulls in TauriFileHost or its
     // Tauri dependencies.  makeFileHost() is called once (in a useRef) so
@@ -288,6 +288,6 @@ export function makeFileHost(locus: LocusFileHostDeps = UNWIRED_LOCUS): FileHost
       writeTo: (path, bytes, format) => hostPromise.then((h) => h.writeTo(path, bytes, format)),
     }
   }
-  if (import.meta.env.VITE_HEW_LOCUS === '1') return new LocusFileHost(locus)
+  if (import.meta.env.VITE_HEW_LOCUS === '1') return new LocusFileHost({ ...UNWIRED_LOCUS, ...locus })
   return new WebFileHost()
 }

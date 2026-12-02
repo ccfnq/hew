@@ -6318,6 +6318,10 @@ msgstr "مقفل. ألغِ قفله أولاً لتحديثه."
 msgid "Locked. Unlock it to change it."
 msgstr "مقفل. ألغِ قفله لتغييره."
 
+#: src/locus/SignInDialog.tsx
+msgid "Locus did not finish signing you in. Sign in again, or cancel."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "توصيل"
@@ -9196,6 +9200,10 @@ msgid "Revert canceled: the document changed while the file was being read."
 msgstr "ألغي الاسترجاع: تم تعديل المستند أثناء قراءة الملف."
 
 #: src/App.tsx
+msgid "Revert canceled."
+msgstr ""
+
+#: src/App.tsx
 msgid "Revert failed: {message}"
 msgstr "فشل الاسترجاع: {message}"
 
@@ -10195,6 +10203,14 @@ msgstr "تقليص شريط الأدوات إلى أيقونات فقط، أو �
 #: src/palette/registry.ts
 msgid "sidebar"
 msgstr "شريط جانبي"
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in"
+msgstr ""
+
+#: src/locus/SignInDialog.tsx
+msgid "Sign in to Locus to continue"
+msgstr ""
 
 #. Library list column header
 #: src/panels/library/LibraryListHead.tsx
@@ -11739,6 +11755,10 @@ msgstr "هذه الحافة لها وجه على جانب واحد فقط — ل
 msgid "This face is locked, so this makes a NEW object. Move to extrude, click to commit — or type an exact distance."
 msgstr "هذا الوجه مقفل، لذا سيُنشئ هذا كائنًا جديدًا. حرّك للبثق، وانقر للتثبيت — أو اكتب مسافة دقيقة."
 
+#: src/App.tsx
+msgid "This file can't be read again from Locus here."
+msgstr ""
+
 #: src/panels/SentReportsDialog.tsx
 msgid "This file can’t be sent."
 msgstr "لا يمكن إرسال هذا الملف."
@@ -13228,6 +13248,10 @@ msgstr "تحتوي مكتبتك بالفعل على “{name}”. استبدال
 #: src/panels/LibraryDialog.tsx
 msgid "Your library folder needs permission again."
 msgstr "يحتاج مجلد مكتبتك إلى إذن مجدداً."
+
+#: src/locus/SignInDialog.tsx
+msgid "Your Locus session has ended. Sign in to carry on where you were."
+msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Your reply"

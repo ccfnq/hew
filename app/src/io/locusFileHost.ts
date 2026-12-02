@@ -116,6 +116,7 @@ export class LocusFileHost implements FileHost {
     const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), ref.name))
     if (upload === DECLINED) return null
     const answer = await this.signedIn(() =>
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
       this.write(`/files/${encodeURIComponent(handle.nodeId)}`, 'PUT', { upload, base_revision: handle.revision }),
     )
     if (answer === DECLINED) return null
@@ -154,6 +155,7 @@ export class LocusFileHost implements FileHost {
     const upload = await this.signedIn(() => uploadModel(new Uint8Array(bytes), target.name))
     if (upload === DECLINED) return null
     const answer = await this.signedIn(() =>
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
       this.write(`/folders/${encodeURIComponent(target.folderId)}/files`, 'POST', {
         upload,
         parent: target.parentId,
