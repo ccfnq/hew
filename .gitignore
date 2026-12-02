@@ -58,3 +58,6 @@ shells/tauri/e2e/probe/results/
 # The previous-release gate's own build output (crates/release-gate is
 # outside the workspace; its extracted previous kernel is under /target/).
 /crates/release-gate/target/
+
+# just build-locus output (LOCUS.md)
+/dist/

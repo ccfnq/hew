@@ -10373,6 +10373,10 @@ msgstr "Etwas innerhalb dieser Form wurde bereits gedrückt oder gezogen, daher 
 msgid "Sort outliner"
 msgstr "Gliederung sortieren"
 
+#: src/panels/MenuBar.tsx
+msgid "Source for this build:"
+msgstr ""
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Source updates"
 msgstr ""

@@ -1720,6 +1720,25 @@ export function MenuBar({
                 />
               </>
             )}
+            {import.meta.env.VITE_HEW_LOCUS === '1' && (
+              <>
+                <div style={SEPARATOR_STYLE} />
+                {/* AGPL source offer for the Collins build (LOCUS.md). */}
+                <div style={{ ...MENU_ITEM_STYLE(false), cursor: 'default' }}>
+                  <span>
+                    <Trans>Source for this build:</Trans>{' '}
+                    <a
+                      href="https://github.com/ccfnq/hew"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'inherit' }}
+                    >
+                      {'github.com/ccfnq/hew'}
+                    </a>
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

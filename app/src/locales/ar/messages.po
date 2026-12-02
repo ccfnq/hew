@@ -10422,6 +10422,10 @@ msgstr "تم دفع أو سحب شيء داخل هذا الشكل بالفعل،
 msgid "Sort outliner"
 msgstr "فرز شجرة الكائنات"
 
+#: src/panels/MenuBar.tsx
+msgid "Source for this build:"
+msgstr ""
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Source updates"
 msgstr "تحديثات المصادر"
