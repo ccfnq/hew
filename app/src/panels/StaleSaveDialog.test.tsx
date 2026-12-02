@@ -18,6 +18,19 @@ describe('StaleSaveDialog', () => {
     expect(screen.getByText(`Chloe Collins saved this model at ${time} since you opened it.`)).toBeInTheDocument()
   })
 
+  it('gives the date as well when the save was not today', () => {
+    const earlier = '2025-03-04T05:06:00Z'
+    render(
+      <StaleSaveDialog
+        error={new StaleSaveError('The file has moved on.', 'r5', earlier, 'Chloe Collins', null)}
+        onSaveCopy={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    const when = new Date(earlier).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+    expect(screen.getByText(`Chloe Collins saved this model at ${when} since you opened it.`)).toBeInTheDocument()
+  })
+
   it('opens their version in a new tab', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     render(<StaleSaveDialog error={stale()} onSaveCopy={vi.fn()} onCancel={vi.fn()} />)
