@@ -242,6 +242,10 @@ export interface FileHost {
    */
   startIn?(level: { folderId: string; parentId: string | null } | null): void
 
+  /** Whether the untitled document's first Save goes where `startIn` named:
+   *  that Save writes `.hew` with no format step. */
+  startsIn?(): boolean
+
   /**
    * Write arbitrary bytes out to a user-chosen location (e.g. a `.glb`).
    *

@@ -103,6 +103,10 @@ export class LocusFileHost implements FileHost {
     this.newIn = level
   }
 
+  startsIn(): boolean {
+    return this.newIn !== null
+  }
+
   /** Opens the file `nodeId` with no picker: a Locus `#open=` link, or a recent. */
   async openNode(nodeId: string): Promise<OpenPick | null> {
     const read = await this.signedIn(() => readFile(nodeId))
