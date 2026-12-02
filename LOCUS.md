@@ -48,7 +48,9 @@ the fork's commits since the upstream tag.
 upstream release, run `just sync-upstream <tag>` and push with
 `git push --force-with-lease origin main`.
 
-The aim is to propose the seams (file host, Library source, boot entries) to
-upstream so the fork shrinks to configuration.
+The seams (file host, Library source, boot entries) are proposed upstream in
+[hew3d/hew#170](https://github.com/hew3d/hew/issues/170), so the fork can
+shrink to configuration. A large `.skp` the fork cannot open is
+[hew3d/hew#171](https://github.com/hew3d/hew/issues/171).
 
 Commits carry a DCO sign-off (`git commit -s`), as upstream requires.
