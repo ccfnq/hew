@@ -61,14 +61,14 @@ export const HEADING_STYLE: React.CSSProperties = {
   marginBottom: '12px',
 }
 
-const BODY_STYLE: React.CSSProperties = {
+export const BODY_STYLE: React.CSSProperties = {
   fontSize: 'var(--font-size-body, 13px)',
   color: 'var(--text-tertiary, #ccc)',
   marginBottom: '16px',
   lineHeight: '1.5',
 }
 
-const BUTTON_ROW_STYLE: React.CSSProperties = {
+export const BUTTON_ROW_STYLE: React.CSSProperties = {
   display: 'flex',
   justifyContent: 'flex-end',
   gap: '10px',

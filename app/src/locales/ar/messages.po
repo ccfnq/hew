@@ -1185,6 +1185,14 @@ msgstr "{what} (+{more} أخرى)"
 msgid "{what} ×{n}"
 msgstr "{what} ×{n}"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model since you opened it."
+msgstr ""
+
 #: src/io/documentSession.ts
 msgid "• {name} — Hew"
 msgstr "• {name} — Hew"
@@ -2109,6 +2117,7 @@ msgstr "إلغاء"
 #: src/panels/ScenesPanel.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/SourceUpdateReview.tsx
+#: src/panels/StaleSaveDialog.tsx
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
@@ -6299,6 +6308,10 @@ msgstr ""
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
 msgstr ""
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "Locus did not say where their version is."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr "توصيل"
@@ -7827,6 +7840,10 @@ msgstr "فتح قائمة كل كائن ليس مجسّمًا مصمتًا."
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
 msgstr "فتح دليل المستخدم على الإنترنت في متصفحك."
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Open theirs in a new tab"
+msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
 msgid "Open this item to change it. Saving updates the Library."
@@ -9390,6 +9407,10 @@ msgstr "احفظ تحديدا باستخدام “حفظ في المكتبة” 
 msgid "Save As"
 msgstr "حفظ باسم"
 
+#: src/App.tsx
+msgid "Save as a copy elsewhere"
+msgstr ""
+
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "Save as a new item"
 msgstr "حفظ كعنصر جديد"
@@ -9411,6 +9432,10 @@ msgstr "حفظ مجددًا في المكتبة"
 #: src/App.tsx
 msgid "Save failed: {reason}"
 msgstr "فشل الحفظ: {reason}"
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Save mine as a copy"
+msgstr ""
 
 #: src/panels/PrintDialog.tsx
 #: src/shop/PrintSheet.tsx
@@ -9514,6 +9539,10 @@ msgstr "تم حفظ نسخة .hew."
 #: src/panels/ReportBugDialog.tsx
 msgid "Saved as \"{savedTo}\"."
 msgstr "تم الحفظ باسم \"{savedTo}\"."
+
+#: src/App.tsx
+msgid "Saved as {savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds."
+msgstr ""
 
 #: src/library/libraryModel.ts
 msgid "Saved date unknown"
@@ -10421,6 +10450,18 @@ msgstr "بعض الأوجه التي لمسها تبديل المادة تم ت�
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
 msgstr "تم تبسيط بعض أجزاء هذا النموذج في ملف SketchUp:"
+
+#: src/App.tsx
+msgid "Someone else is saving this model — try again in a moment."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model since you opened it."
+msgstr ""
 
 #: src/shop/ReceiveConfirmSheet.tsx
 msgid "Someone shared <0>“{displayName}”</0> with you. Only open models from people you trust."
@@ -11919,6 +11960,10 @@ msgstr "هذا النموذج كبير جداً بحيث لا يستطيع Hew �
 msgid "This model is too large for Hew to work on"
 msgstr "هذا النموذج أكبر من أن يعمل عليه Hew"
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "This model was saved by someone else"
+msgstr ""
+
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "This needs a solid. This object has gaps."
 msgstr "يتطلب هذا مجسّمًا مصمتًا. في هذا الكائن فجوات."
@@ -13164,6 +13209,10 @@ msgstr "أنت غير متصل بالإنترنت. ما زالت مكتبتك ت
 #: src/updater/UpdateWindow.tsx
 msgid "You can download the new version from the Download page instead."
 msgstr "يمكنك تنزيل الإصدار الجديد من صفحة التنزيل بدلاً من ذلك."
+
+#: src/App.tsx
+msgid "You can't save this model here"
+msgstr ""
 
 #: src/panels/library/SourceConfirm.tsx
 msgid "You changed this item here"

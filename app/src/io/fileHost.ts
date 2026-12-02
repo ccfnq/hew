@@ -154,6 +154,20 @@ export interface FileHost {
   saveAs(bytes: Uint8Array, suggestedName: string, format?: DocFormat): Promise<FileRef | null>
 
   /**
+   * The format `save(bytes, ref)` takes its bytes in, when the host writes
+   * a ref in other than `ref.format`; absent, `ref.format`. Only
+   * `LocusFileHost` has it: a `.skp` in Locus saves as a `.hew` beside it.
+   */
+  saveFormat?(ref: FileRef): DocFormat
+
+  /**
+   * Write `bytes` (in `format`) as a new file beside `ref`'s, under a free
+   * "(copy)" name, with no prompt. Only `LocusFileHost` has it: a stale
+   * save's "Save mine as a copy".
+   */
+  saveCopy?(bytes: Uint8Array, ref: FileRef, format: DocFormat): Promise<FileRef | null>
+
+  /**
    * Prompt the user to choose a model file to import — COLLADA (`.dae`),
    * SketchUp (`.skp`, the 2026 container or a 2017 to 2020 release), glTF (`.glb` /
    * `.gltf`), or STL (`.stl`) — the

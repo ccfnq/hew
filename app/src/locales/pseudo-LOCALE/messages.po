@@ -1218,6 +1218,14 @@ msgstr ""
 msgid "{what} ×{n}"
 msgstr ""
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "{who} saved this model since you opened it."
+msgstr ""
+
 #: src/io/documentSession.ts
 msgid "• {name} — Hew"
 msgstr ""
@@ -2152,6 +2160,7 @@ msgstr ""
 #: src/panels/ScenesPanel.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/SourceUpdateReview.tsx
+#: src/panels/StaleSaveDialog.tsx
 #: src/panels/StlUnitsDialog.tsx
 #: src/panels/TextDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
@@ -6373,6 +6382,10 @@ msgstr ""
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
 msgstr ""
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "Locus did not say where their version is."
+msgstr ""
+
 #: src/palette/curveEntries.ts
 msgid "loft"
 msgstr ""
@@ -7905,6 +7918,10 @@ msgstr ""
 
 #: src/palette/registry.ts
 msgid "Open the online user guide in your browser."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Open theirs in a new tab"
 msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
@@ -9497,6 +9514,10 @@ msgstr ""
 msgid "Save As"
 msgstr ""
 
+#: src/App.tsx
+msgid "Save as a copy elsewhere"
+msgstr ""
+
 #: src/panels/SaveToLibraryPopover.tsx
 msgid "Save as a new item"
 msgstr ""
@@ -9517,6 +9538,10 @@ msgstr ""
 
 #: src/App.tsx
 msgid "Save failed: {reason}"
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Save mine as a copy"
 msgstr ""
 
 #: src/panels/PrintDialog.tsx
@@ -9620,6 +9645,10 @@ msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Saved as \"{savedTo}\"."
+msgstr ""
+
+#: src/App.tsx
+msgid "Saved as {savedName} beside the SketchUp file — SketchUp files can't keep everything Hew adds."
 msgstr ""
 
 #: src/library/libraryModel.ts
@@ -10562,6 +10591,18 @@ msgstr ""
 
 #: src/panels/SkpLossNotice.tsx
 msgid "Some parts of this model were simplified in the SketchUp file:"
+msgstr ""
+
+#: src/App.tsx
+msgid "Someone else is saving this model — try again in a moment."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model at {time} since you opened it."
+msgstr ""
+
+#: src/panels/StaleSaveDialog.tsx
+msgid "Someone else saved this model since you opened it."
 msgstr ""
 
 #: src/shop/ReceiveConfirmSheet.tsx
@@ -12080,6 +12121,10 @@ msgstr ""
 msgid "This model is too large for Hew to work on"
 msgstr ""
 
+#: src/panels/StaleSaveDialog.tsx
+msgid "This model was saved by someone else"
+msgstr ""
+
 #: src/kernelErrorCopy/shapeCommon.ts
 msgid "This needs a solid. This object has gaps."
 msgstr ""
@@ -13338,6 +13383,10 @@ msgstr ""
 
 #: src/updater/UpdateWindow.tsx
 msgid "You can download the new version from the Download page instead."
+msgstr ""
+
+#: src/App.tsx
+msgid "You can't save this model here"
 msgstr ""
 
 #: src/panels/library/SourceConfirm.tsx
