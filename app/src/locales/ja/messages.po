@@ -10487,6 +10487,10 @@ msgstr ""
 msgid "Sort outliner"
 msgstr ""
 
+#: src/panels/MenuBar.tsx
+msgid "Source for this build:"
+msgstr ""
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Source updates"
 msgstr ""

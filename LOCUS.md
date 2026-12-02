@@ -1,0 +1,43 @@
+# Hew for Locus (Collins fork)
+
+This is Collins Constructions' fork of [Hew](https://github.com/hew3d/hew)
+(AGPL-3.0). It is public so the source of the build Collins serves is
+available to its users, and so the changes can be offered upstream.
+
+## What the fork changes
+
+The fork keeps upstream's web shell and adds, behind the build flag
+`VITE_HEW_LOCUS=1`:
+
+- a Locus file host: open and save `.hew` files in Locus, with sign-in at the
+  host;
+- a Locus-backed Library;
+- Locus boot entries that open a given file or model on load;
+- Help menu: "Source for this build: github.com/ccfnq/hew".
+
+A build without the flag is upstream's web app.
+
+## Build
+
+    just build-locus
+
+Builds `shells/web` with `VITE_HEW_LOCUS=1 HEW_WEB_SOURCES=off
+VITE_HEW_CATALOG_URL=` and packs `dist/hew-web-<tag>.tar.gz` in the layout of
+upstream's `hew-web` tarball: the web root, plus `deploy/`.
+
+## Releases
+
+`just release-locus <tag>` builds and publishes a GitHub release on
+`ccfnq/hew` with the tarball. Tags look like `v1.5.0-locus.1`; the notes list
+the fork's commits since the upstream tag.
+
+## Upstream
+
+`main` is upstream's release tag plus the fork's commits. To move to a new
+upstream release, run `just sync-upstream <tag>` and push with
+`git push --force-with-lease origin main`.
+
+The aim is to propose the seams (file host, Library source, boot entries) to
+upstream so the fork shrinks to configuration.
+
+Commits carry a DCO sign-off (`git commit -s`), as upstream requires.

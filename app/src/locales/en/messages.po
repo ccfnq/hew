@@ -10493,6 +10493,10 @@ msgstr "Something inside this shape has already been pushed or pulled, so the sh
 msgid "Sort outliner"
 msgstr "Sort outliner"
 
+#: src/panels/MenuBar.tsx
+msgid "Source for this build:"
+msgstr "Source for this build:"
+
 #: src/panels/SourceUpdateReview.tsx
 msgid "Source updates"
 msgstr "Source updates"
