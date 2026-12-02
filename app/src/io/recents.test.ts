@@ -410,6 +410,31 @@ describe('recordRecent / listRecents — Locus binding', () => {
     expect(all[0].locus).toEqual(locus)
   })
 
+  it('a local open of the same bytes does not inherit the binding', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', locus)
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', null)
+    const all = await listRecents(idb)
+    expect(all).toHaveLength(1)
+    expect('locus' in all[0]).toBe(false)
+  })
+
+  it('a newer revision of the same Locus file replaces its older entry', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', locus)
+    await recordRecent(new Uint8Array([2]), 'House.hew', 'open', idb, undefined, undefined, 'hew', { ...locus, revision: 'r2' })
+    await recordRecent(new Uint8Array([3]), 'Other.hew', 'open', idb, undefined, undefined, 'hew', { ...locus, nodeId: 'n2' })
+    const all = await listRecents(idb)
+    const rows = all.map((e) => [e.name, e.locus?.revision, e.bytes[0]]).sort()
+    expect(rows).toEqual([['House.hew', 'r2', 2], ['Other.hew', 'r1', 3]])
+  })
+
+  it('lists a stored binding that is not a whole handle without it', async () => {
+    const idb = makeFakeIndexedDB()
+    await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb, undefined, undefined, 'hew', { kind: 'locus', nodeId: 'n1' } as never)
+    expect('locus' in (await listRecents(idb))[0]).toBe(false)
+  })
+
   it('omits it when not passed', async () => {
     const idb = makeFakeIndexedDB()
     await recordRecent(new Uint8Array([1]), 'House.hew', 'open', idb)

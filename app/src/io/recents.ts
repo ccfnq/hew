@@ -27,7 +27,7 @@
  */
 
 import type { DocFormat } from './fileHost'
-import type { LocusHandle } from './locusHandle'
+import { isWholeLocusHandle, type LocusHandle } from './locusHandle'
 
 const DB_NAME = 'hew-recents'
 const STORE_NAME = 'recents'
@@ -242,7 +242,9 @@ export async function recordRecent(
   partCount?: number,
   thumbnail?: string,
   format: DocFormat = 'hew',
-  locus?: LocusHandle,
+  // The Locus file the bytes were opened from; null = a local file. Omitted
+  // (a follow-up call that only adds a thumbnail) keeps the matched row's.
+  locus?: LocusHandle | null,
 ): Promise<void> {
   if (idb === undefined) return
   if (bytes.byteLength > MAX_TOTAL_BYTES) return
@@ -261,14 +263,17 @@ export async function recordRecent(
       const resolvedThumbnail = thumbnail ?? dup?.thumbnail
       if (resolvedThumbnail !== undefined) incoming.thumbnail = resolvedThumbnail
       if (format !== 'hew') incoming.format = format
-      const resolvedLocus = locus ?? dup?.locus
-      if (resolvedLocus !== undefined) incoming.locus = resolvedLocus
-      // Exclude the matched row from `existing` before building metas — it's
-      // superseded by `incoming` (same `id`), and leaving it in would double-
-      // count its bytes in the size-cap math below and risk `selectEvictions`
-      // returning its id to delete right after `store.put(incoming)` just
-      // wrote that same id.
-      const rest = dup === undefined ? existing : existing.filter((e) => e.id !== dup.id)
+      const resolvedLocus = locus === undefined ? dup?.locus : locus
+      if (resolvedLocus !== undefined && resolvedLocus !== null) incoming.locus = resolvedLocus
+      // One row per Locus file: an older revision's row is superseded too.
+      const sameFile =
+        resolvedLocus == null ? undefined : existing.find((e) => e.id !== incoming.id && e.locus?.nodeId === resolvedLocus.nodeId)
+      // Exclude the matched rows from `existing` before building metas — they're
+      // superseded by `incoming`, and leaving one in would double-count its
+      // bytes in the size-cap math below and risk `selectEvictions` returning
+      // its id to delete right after `store.put(incoming)` just wrote that
+      // same id.
+      const rest = existing.filter((e) => e.id !== dup?.id && e.id !== sameFile?.id)
       const metas: RecentMeta[] = [...rest, incoming].map((e) => ({
         id: e.id,
         timestamp: e.timestamp,
@@ -278,6 +283,7 @@ export async function recordRecent(
       // The incoming entry can only land in `evict` by exceeding
       // maxTotalBytes alone — already refused above — so this always writes.
       store.put(incoming)
+      if (sameFile !== undefined) store.delete(sameFile.id)
       for (const id of evict) store.delete(id)
       await new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve()
@@ -307,6 +313,9 @@ export async function listRecents(
     try {
       const tx = db.transaction(STORE_NAME, 'readonly')
       const all = await requestToPromise<RecentEntry[]>(tx.objectStore(STORE_NAME).getAll())
+      for (const entry of all) {
+        if (entry.locus !== undefined && !isWholeLocusHandle(entry.locus)) delete entry.locus
+      }
       return all.sort((a, b) => b.timestamp - a.timestamp)
     } finally {
       db.close()

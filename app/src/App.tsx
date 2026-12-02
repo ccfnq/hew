@@ -4211,7 +4211,7 @@ export default function App() {
         invoke('push_recent', { path })
       ).catch(() => { /* ignore */ })
     } else if (!isTauri) {
-      void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format, isLocusHandle(pick.handle) ? pick.handle : undefined)
+      void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format, isLocusHandle(pick.handle) ? pick.handle : null)
     }
     return true
   }, [handleToast, toastOpenFailure, applyLoadedBytes, clearRecoverySnapshot, reseedHiddenStateFromScene, noteDocumentEvent])
@@ -4305,7 +4305,7 @@ export default function App() {
           // recents (push_recent above); this is the IndexedDB-backed shelf
           // WelcomeScreen/ShopApp read (io/recents.ts). Fire-and-forget: a
           // lost write here must never interrupt the open that triggered it.
-          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : undefined)
+          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : null)
         }
         return
       }
@@ -5150,7 +5150,7 @@ export default function App() {
         .then(({ invoke }) => invoke('push_recent', { path }))
         .catch(() => { /* ignore */ })
     } else if (!isTauri && !isSkpFormat(ref.format)) {
-      void recordRecent(bytes, ref.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(ref.handle) ? ref.handle : undefined)
+      void recordRecent(bytes, ref.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(ref.handle) ? ref.handle : null)
     }
     handleToast(t`Reverted to the saved file.`)
     return { ok: true }
@@ -5316,7 +5316,7 @@ export default function App() {
         if (opened) {
           setDocSession(afterOpen({ name: pick.name, format: 'hew', handle: pick.handle }, Date.now()))
           if (discardsUnsaved) void clearRecoverySnapshot()
-          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : undefined)
+          void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, 'hew', isLocusHandle(pick.handle) ? pick.handle : null)
         }
       } else if (pick.kind === 'skp') {
         opened = await runOpenSkp(scene, { name: pick.name, bytes: pick.bytes, handle: pick.handle ?? null })
