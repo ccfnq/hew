@@ -610,7 +610,7 @@ export function LocusPickerDialog({ mode, suggestedName, onChoose, onCancel, req
                 aria-label={t`Name`}
                 autoFocus={place !== null}
               />
-              <span>{extension}</span>
+              <span style={{ fontSize: 'var(--font-size-menu-item, 13px)' }}>{extension}</span>
             </span>
           </label>
         )}
