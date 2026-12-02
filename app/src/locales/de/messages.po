@@ -2093,6 +2093,7 @@ msgid "cancel"
 msgstr "abbrechen"
 
 #: src/health/healthCopy.ts
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/BusyNotice.tsx
 #: src/panels/ConfirmDialog.tsx
 #: src/panels/CutScopeStrip.tsx
@@ -2271,6 +2272,14 @@ msgstr "Prüft, ob das Hew-Cloud-Relay von diesem Computer aus erreichbar ist."
 #: src/panels/SentReportsDialog.tsx
 msgid "Choose a file to attach"
 msgstr "Datei zum Anhängen auswählen"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Choose a job folder to save in"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Choose a model to open"
+msgstr ""
 
 #: src/panels/MaterialPalette.tsx
 msgid "Choose an image file first."
@@ -2634,6 +2643,10 @@ msgstr "Klicken Sie, wo die Kopie landen soll – geben Sie einen genauen Abstan
 #: src/tools/EditVertexTool.ts
 msgid "Click where the point should go — its lines follow."
 msgstr "Klicken Sie, wohin der Punkt soll – seine Linien folgen."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Client Files"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "clip"
@@ -3192,6 +3205,10 @@ msgstr "Importierte Dateien konnten nicht von den Schritten getrennt werden"
 #: src/viewport/MeasurementBox.tsx
 msgid "Count or scale"
 msgstr "Anzahl oder Maßstab"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Course of Construction"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "cove"
@@ -4560,6 +4577,10 @@ msgstr "Ohne gedrückte Taste durch das Modell fliegen: Maus oder ein Finger auf
 msgid "flythrough"
 msgstr "Durchflug"
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Folder"
+msgstr ""
+
 #: src/settings/SettingsWindow.tsx
 msgid "Folders"
 msgstr "Ordner"
@@ -5792,6 +5813,14 @@ msgstr "Elemente werden von diesem Browser auf diesem Gerät gespeichert. Dieser
 msgid "Items in {headName}"
 msgstr ""
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Job"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Jobs"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "join"
 msgstr "verbinden"
@@ -6174,6 +6203,7 @@ msgstr "Kernel wird geladen …"
 msgid "Loading system fonts…"
 msgstr "Systemschriften werden geladen …"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/CatalogView.tsx
 #: src/panels/library/SourceBrowser.tsx
 #: src/panels/LibraryDialog.tsx
@@ -6181,6 +6211,10 @@ msgstr "Systemschriften werden geladen …"
 #: src/viewer/LibraryViewer.tsx
 msgid "Loading…"
 msgstr "Wird geladen …"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Location"
+msgstr ""
 
 #: src/i18n/historyLabels.ts
 #: src/i18n/nativeMenu.ts
@@ -6244,6 +6278,14 @@ msgstr "Gesperrt. Zum Aktualisieren zuerst entsperren."
 #: src/kernelErrors.ts
 msgid "Locked. Unlock it to change it."
 msgstr "Gesperrt. Zum Ändern entsperren."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Locus could not be reached."
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Locus could not list this: {reason}"
+msgstr ""
 
 #: src/locus/SignInDialog.tsx
 msgid "Locus did not finish signing you in. Sign in again, or cancel."
@@ -6868,6 +6910,7 @@ msgid "n-gon"
 msgstr "N-Eck"
 
 #. Library list column header
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/library/AddSourceDialog.tsx
 #: src/panels/library/LibraryListHead.tsx
 #: src/panels/ObjectInfoPanel.tsx
@@ -6879,6 +6922,10 @@ msgstr "Name"
 #: src/panels/ObjectInfoPanel.tsx
 #~ msgid "Name (all copies)"
 #~ msgstr "Name (alle Kopien)"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Name the model"
+msgstr ""
 
 #: src/panels/MaterialPalette.tsx
 msgid "Name…"
@@ -7051,6 +7098,10 @@ msgstr "Hier gibt es noch keine Elemente."
 #: src/panels/LibraryDialog.tsx
 msgid "No items match your search."
 msgstr "Keine Elemente entsprechen Ihrer Suche."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "No jobs match"
+msgstr ""
 
 #: src/library/sourceModel.ts
 #: src/panels/library/AddSourceDialog.tsx
@@ -7598,6 +7649,7 @@ msgstr "Deckkraft {percent} %"
 msgid "Opacity for {selectedName}"
 msgstr "Deckkraft für {selectedName}"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/panels/LibraryDialog.tsx
 #: src/panels/SentReportsDialog.tsx
 #: src/panels/WelcomeScreen.tsx
@@ -7682,6 +7734,10 @@ msgstr ""
 #: src/shop/DocumentMenu.tsx
 msgid "Open from desktop…"
 msgstr "Vom Desktop öffnen …"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Open from Locus"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "Open Hew Settings."
@@ -7803,6 +7859,10 @@ msgstr "lässt sich in SketchUp {release} und neuer öffnen"
 #: src/io/docFormat.ts
 msgid "Opens in SketchUp {release} and later."
 msgstr "Lässt sich in SketchUp {release} und neuer öffnen."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Opportunity"
+msgstr ""
 
 #: src/shop/ScanSheet.tsx
 msgid "Or scan the QR with your camera app instead."
@@ -9261,6 +9321,7 @@ msgid "Sample models"
 msgstr "Beispielmodelle"
 
 #: src/i18n/nativeMenu.ts
+#: src/locus/LocusPickerDialog.tsx
 #: src/palette/registry.ts
 #: src/panels/MenuBar.tsx
 #: src/panels/SaveToLibraryPopover.tsx
@@ -9378,6 +9439,10 @@ msgstr "In Bibliothek speichern fehlgeschlagen: {reason}"
 #: src/panels/MenuBar.tsx
 msgid "Save to Library…"
 msgstr "In Bibliothek speichern …"
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Save to Locus"
+msgstr ""
 
 #: src/palette/registry.ts
 msgid "save view"
@@ -9573,6 +9638,14 @@ msgstr "Befehle durchsuchen …"
 #: src/settings/ControlsPane.tsx
 msgid "Search every tool and action."
 msgstr "Alle Werkzeuge und Aktionen durchsuchen."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Search jobs"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Search jobs, opportunities and variations"
+msgstr ""
 
 #: src/panels/LibraryDialog.tsx
 msgid "Search name or keyword…"
@@ -10106,6 +10179,10 @@ msgstr ""
 
 #: src/locus/SignInDialog.tsx
 msgid "Sign in to Locus to continue"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "Sign in to Locus to see its folders."
 msgstr ""
 
 #. Library list column header
@@ -11682,6 +11759,14 @@ msgstr "Die Geometriedaten dieser Datei sind beschädigt, daher kann sie nicht g
 msgid "This fillet has been changed and can't be edited. It's ordinary geometry now."
 msgstr "Diese Abrundung wurde verändert und kann nicht mehr bearbeitet werden. Sie ist jetzt normale Geometrie."
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "This folder has no models"
+msgstr ""
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "This folder has no subfolders"
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "This gap is too small or thin to fill."
 msgstr "Diese Lücke ist zu klein oder zu schmal zum Füllen."
@@ -12205,6 +12290,7 @@ msgstr "Ablage"
 msgid "tri {triangles}"
 msgstr "Dreiecke {triangles}"
 
+#: src/locus/LocusPickerDialog.tsx
 #: src/viewer/LibraryViewer.tsx
 msgid "Try again"
 msgstr "Erneut versuchen"
@@ -12736,6 +12822,10 @@ msgstr "Benutzerhandbuch"
 msgid "Value"
 msgstr "Wert"
 
+#: src/locus/LocusPickerDialog.tsx
+msgid "Variation"
+msgstr ""
+
 #: src/palette/registry.ts
 msgid "vertex"
 msgstr "Eckpunkt"
@@ -13018,6 +13108,10 @@ msgstr ""
 #: src/library/libraryUpdates.ts
 msgid "You changed this part here. The Library still has the older version."
 msgstr "Sie haben dieses Teil hier geändert. Die Bibliothek enthält noch die ältere Version."
+
+#: src/locus/LocusPickerDialog.tsx
+msgid "You have no jobs with folders yet"
+msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "You’ll find replies and the report’s status under <0>Help ▸ Sent Reports…</0>"
