@@ -7,13 +7,17 @@ available to its users, and so the changes can be offered upstream.
 ## What the fork changes
 
 The fork keeps upstream's web shell and adds, behind the build flag
-`VITE_HEW_LOCUS=1`, a Help menu notice: "Source for this build:
-github.com/ccfnq/hew".
+`VITE_HEW_LOCUS=1`:
+
+- a Help menu notice: "Source for this build: github.com/ccfnq/hew";
+- a Locus file host (`app/src/io/locusFileHost.ts`) in place of the
+  browser's disk pickers: Open, Save, Save As, Export and Revert to Saved
+  read and write files in Locus job folders, with sign-in at the host.
 
 Landing in later commits, behind the same flag:
 
-- a Locus file host: open and save `.hew` files in Locus, with sign-in at the
-  host;
+- the Locus picker that chooses the file or folder (until then, Open and
+  Save As report that the picker is not available);
 - a Locus-backed Library;
 - Locus boot entries that open a given file or model on load.
 
