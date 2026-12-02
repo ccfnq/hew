@@ -157,7 +157,8 @@ import { listRecents, recordRecent, type RecentEntry } from './io/recents'
 import { ImportReportDialog } from './panels/ImportReportDialog'
 import { SaveFormatDialog, type SaveFormatAnswer } from './panels/SaveFormatDialog'
 import { SignInDialog } from './locus/SignInDialog'
-import { isLocusHandle } from './io/locusFileHost'
+import { signInWaiters } from './locus/signInWaiters'
+import { readBoundFile } from './io/readBoundFile'
 import { SkpLossNotice, type SkpLossNoticeData } from './panels/SkpLossNotice'
 import { BusyOverlay, ImportingOverlay, type OpenProgress, ensureSpinnerKeyframes } from './panels/ImportingOverlay'
 import { RecoveryDialog } from './panels/RecoveryDialog'
@@ -1240,23 +1241,11 @@ export default function App() {
   }, [])
   // Bytes of a fresh blank scene, captured once after kernel load, used for New.
   const blankBytesRef = useRef<Uint8Array | null>(null)
-  // Everything waiting on the "Sign in to Locus" prompt (the Locus host's
-  // `requestSignIn`); one prompt answers them all.
-  const locusSignInWaitersRef = useRef<Array<(signedIn: boolean) => void>>([])
+  // The "Sign in to Locus" prompt the Locus host waits on.
   const [locusSignInOpen, setLocusSignInOpen] = useState(false)
+  const locusSignInRef = useRef(signInWaiters(setLocusSignInOpen))
   // Stable file host instance.
-  const fileHostRef = useRef(makeFileHost({
-    requestSignIn: () => new Promise<boolean>((resolve) => {
-      locusSignInWaitersRef.current.push(resolve)
-      setLocusSignInOpen(true)
-    }),
-  }))
-  const settleLocusSignIn = useCallback((signedIn: boolean) => {
-    const waiters = locusSignInWaitersRef.current
-    locusSignInWaitersRef.current = []
-    setLocusSignInOpen(false)
-    for (const resolve of waiters) resolve(signedIn)
-  }, [])
+  const fileHostRef = useRef(makeFileHost({ locus: { requestSignIn: locusSignInRef.current.request } }))
   // The path the native save panel picked for the export under way, which
   // the export writes to instead of asking again (`writeExport`); the last
   // format exported, which the next Export opens on.
@@ -4987,32 +4976,13 @@ export default function App() {
     const depthAtStart = scene.undo_depth()
     const writesAtStart = documentWriteCountRef.current
     let bytes: Uint8Array
-    // The ref the reverted document is bound to: a Locus file moves to the
-    // revision just read, so its next save starts from it.
-    let revertedRef: FileRef = ref
+    // The ref the reverted document is bound to (see readBoundFile).
+    let revertedRef: FileRef
     try {
-      if (isLocusHandle(ref.handle)) {
-        const reread = await fileHostRef.current.reread?.(ref)
-        if (reread === undefined) throw new Error(t`This file can't be read again from Locus here.`)
-        if (reread === null) return { ok: false, message: t`Revert canceled.`, shown: true }
-        bytes = reread.bytes
-        revertedRef = reread.ref
-      } else if (typeof ref.handle === 'string') {
-        const { invoke } = await import('@tauri-apps/api/core')
-        bytes = new Uint8Array(await invoke<ArrayBuffer>('read_file', { path: ref.handle }))
-      } else {
-        // A web file handle: a person's click on Revert is the gesture a
-        // permission prompt needs.
-        const handle = ref.handle as {
-          getFile: () => Promise<File>
-          queryPermission?: (d: { mode: 'read' }) => Promise<PermissionState>
-          requestPermission?: (d: { mode: 'read' }) => Promise<PermissionState>
-        }
-        if (handle.queryPermission !== undefined && (await handle.queryPermission({ mode: 'read' })) !== 'granted') {
-          await handle.requestPermission?.({ mode: 'read' })
-        }
-        bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer())
-      }
+      const read = await readBoundFile(fileHostRef.current, ref)
+      if (read === null) return { ok: false, message: t`Revert canceled.`, shown: true }
+      bytes = read.bytes
+      revertedRef = read.ref
     } catch (err: unknown) {
       const message = friendlyErrorText(err)
       handleToast(t`Revert failed: ${message}`)
@@ -10718,7 +10688,10 @@ export default function App() {
 
       {/* A Locus open or save waiting on a sign-in only a click can start. */}
       {locusSignInOpen && (
-        <SignInDialog onSignedIn={() => settleLocusSignIn(true)} onCancel={() => settleLocusSignIn(false)} />
+        <SignInDialog
+          onSignedIn={() => locusSignInRef.current.settle(true)}
+          onCancel={() => locusSignInRef.current.settle(false)}
+        />
       )}
 
       {/* Non-blocking notice: the SketchUp file could not hold everything

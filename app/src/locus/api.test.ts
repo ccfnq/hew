@@ -150,7 +150,7 @@ describe('locusFetch', () => {
         409,
       ),
     )
-    const err = await locusFetch('/files/f1/save', { method: 'POST' }).catch((e: unknown) => e)
+    const err = await locusFetch('/files/f1', { method: 'PUT' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(StaleSaveError)
     expect(err).toMatchObject({
       revision: '0B7rev',
@@ -163,21 +163,21 @@ describe('locusFetch', () => {
 
   it('maps the other conflicts onto NameTakenError and BusyError', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'name_taken', message: 'The folder already has a file named a.hew.' }, 409))
-    await expect(locusFetch('/files', { method: 'POST' })).rejects.toBeInstanceOf(NameTakenError)
+    await expect(locusFetch('/folders/d1/files', { method: 'POST' })).rejects.toBeInstanceOf(NameTakenError)
     fetchMock.mockResolvedValueOnce(json({ error: 'busy', message: 'Another save of this file is in progress.' }, 409))
-    await expect(locusFetch('/files/f1/save', { method: 'POST' })).rejects.toBeInstanceOf(BusyError)
+    await expect(locusFetch('/files/f1', { method: 'PUT' })).rejects.toBeInstanceOf(BusyError)
   })
 
   it('carries the server sentence on a 403', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'forbidden', message: 'You cannot save into this job.' }, 403))
-    const err = await locusFetch('/files', { method: 'POST' }).catch((e: unknown) => e)
+    const err = await locusFetch('/folders/d1/files', { method: 'POST' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ForbiddenError)
     expect((err as ForbiddenError).message).toBe('You cannot save into this job.')
   })
 
   it('maps a 503 onto UnavailableError and never retries the write itself', async () => {
     fetchMock.mockResolvedValueOnce(json({ error: 'unavailable', message: 'Google Drive is not answering.' }, 503))
-    const err = await locusFetch('/files/f1/save', { method: 'POST', body: JSON.stringify({ upload: 'u1' }) })
+    const err = await locusFetch('/files/f1', { method: 'PUT', body: JSON.stringify({ upload: 'u1' }) })
       .catch((e: unknown) => e)
     expect(err).toBeInstanceOf(UnavailableError)
     expect((err as UnavailableError).message).toBe('Google Drive is not answering.')

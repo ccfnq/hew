@@ -1,7 +1,9 @@
 /**
  * LocusFileHost — the web build's file host under `VITE_HEW_LOCUS=1`: Open,
- * Save and Save As read and write models in Locus's job folders through
- * `locus/api.ts`, never the browser's disk pickers.
+ * Save and Save As read and write model documents in Locus's job folders
+ * through `locus/api.ts`, never the browser's disk pickers. What is not a
+ * model document (an export, a picture to place) uses the browser's own
+ * files, as `WebFileHost` does.
  *
  * Choosing a file or a save location is the injected `pick`, the Locus
  * picker App renders. Signing in again is the injected `requestSignIn`: a
@@ -19,6 +21,8 @@
 import type { DocFormat, ExportFileType, FileHost, FileRef, ImportPick, OpenPick } from './fileHost'
 import { UnsupportedFileError } from './fileHost'
 import { nameForFormat } from './docFormat'
+import { isLocusHandle, type LocusHandle } from './locusHandle'
+import { WebFileHost } from './webFileHost'
 import {
   BusyError,
   LocusRequestError,
@@ -28,22 +32,6 @@ import {
   locusFetch,
   uploadModel,
 } from '../locus/api'
-
-/** Where a document lives in Locus: the file, the folder that holds it, and
- *  the revision its bytes are. Never a string: Hew reads a string handle as
- *  a desktop path. */
-export interface LocusHandle {
-  kind: 'locus'
-  nodeId: string
-  folderId: string
-  /** The sub-folder of `folderId` the file sits in, or null at its root. */
-  parentId: string | null
-  revision: string
-}
-
-export function isLocusHandle(handle: unknown): handle is LocusHandle {
-  return typeof handle === 'object' && handle !== null && (handle as { kind?: unknown }).kind === 'locus'
-}
 
 /** What the Locus picker is asked for: a file to open, or where to save. */
 export interface LocusPickOptions {
@@ -79,6 +67,8 @@ const DECLINED = Symbol('declined')
 
 export class LocusFileHost implements FileHost {
   private readonly deps: LocusFileHostDeps
+  /** The browser's own files, for what is not a model document. */
+  private readonly device = new WebFileHost()
 
   constructor(deps: LocusFileHostDeps) {
     this.deps = deps
@@ -129,11 +119,14 @@ export class LocusFileHost implements FileHost {
     return { name: created.name, format, handle: created.handle }
   }
 
-  async exportBinary(bytes: Uint8Array, suggestedName: string, fileType: ExportFileType): Promise<string | null> {
-    const dotExt = '.' + fileType.ext
-    const name = suggestedName.endsWith(dotExt) ? suggestedName : suggestedName + dotExt
-    const created = await this.create(bytes, name)
-    return created?.name ?? null
+  /** An export is a copy written out, not a model document: the browser's download or save picker. */
+  exportBinary(bytes: Uint8Array, suggestedName: string, fileType: ExportFileType): Promise<string | null> {
+    return this.device.exportBinary(bytes, suggestedName, fileType)
+  }
+
+  /** A picture to place comes from the browser's file picker: Locus holds models. */
+  openImage(): Promise<{ name: string; bytes: Uint8Array } | null> {
+    return this.device.openImage()
   }
 
   /** Revert to Saved: the bound file's current bytes, and the ref at the revision they are. */

@@ -5,7 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LocusFileHost, WRITE_ATTEMPTS, isLocusHandle, type LocusHandle, type LocusPickResult } from './locusFileHost'
+import { LocusFileHost, WRITE_ATTEMPTS, type LocusPickResult } from './locusFileHost'
+import { isLocusHandle, type LocusHandle } from './locusHandle'
+import { WebFileHost } from './webFileHost'
 import type { FileRef } from './fileHost'
 import { StaleSaveError, UnavailableError } from '../locus/api'
 
@@ -200,6 +202,28 @@ describe('reread', () => {
     const again = await host.reread(ref)
     expect(urls()).toEqual(['/locus/api/files/n1'])
     expect(again).toEqual({ ref: { ...ref, handle: { ...handle, revision: 'r4' } }, bytes: new Uint8Array([9]) })
+  })
+})
+
+describe('files that are not models', () => {
+  it('exports to the browser download or save picker, never to Locus', async () => {
+    const exportBinary = vi.spyOn(WebFileHost.prototype, 'exportBinary').mockResolvedValue('Plan.svg')
+    const bytes = new Uint8Array([60, 115])
+    const type = { description: 'SVG line drawing', ext: 'svg', mime: 'image/svg+xml' }
+
+    expect(await host.exportBinary(bytes, 'Plan', type)).toBe('Plan.svg')
+    expect(exportBinary).toHaveBeenCalledWith(bytes, 'Plan', type)
+    expect(pick).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('imports a picture from the browser file picker', async () => {
+    const picture = { name: 'site.jpg', bytes: new Uint8Array([255, 216]) }
+    vi.spyOn(WebFileHost.prototype, 'openImage').mockResolvedValue(picture)
+
+    expect(await host.openImage()).toEqual(picture)
+    expect(pick).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
