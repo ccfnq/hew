@@ -33,6 +33,7 @@ import { t } from '@lingui/core/macro'
 import type { FileRef } from './fileHost'
 import { formatRelativeTime } from './relativeTime'
 import { stripKnownExtension } from './docFormat'
+import { isLocusHandle } from './locusFileHost'
 import { isBetaBuild } from '../buildInfo'
 
 /** Snapshot of document session state. */
@@ -273,14 +274,15 @@ export function afterOpen(ref: FileRef | null, now: number): DocSessionState {
 
 /**
  * Whether File ▸ Revert to Saved has something to do: the document is bound
- * to a file the host can read again (a desktop path, or a web file handle
- * from the picker; the browser's download fallback leaves no handle) and has
- * changes since the last save.
+ * to a file the host can read again (a desktop path, a web file handle from
+ * the picker, or a file in Locus; the browser's download fallback leaves no
+ * handle) and has changes since the last save.
  */
 export function canRevertToSaved(session: DocSessionState): boolean {
   const handle = session.currentRef?.handle
   const readable =
     typeof handle === 'string' ||
+    isLocusHandle(handle) ||
     (typeof handle === 'object' && handle !== null && 'getFile' in handle)
   return session.dirty && readable
 }

@@ -64,6 +64,7 @@ export interface FileRef {
    * Opaque per-host handle for in-place Save.
    * WebFileHost: FileSystemFileHandle | null (null = fallback mode).
    * TauriFileHost (future): absolute file path string.
+   * LocusFileHost: a `LocusHandle` object (never a string).
    */
   handle: unknown
 }
@@ -206,6 +207,14 @@ export interface FileHost {
   writeTo?(path: string, bytes: Uint8Array, format?: DocFormat): Promise<FileRef>
 
   /**
+   * Read the file `ref` is bound to again, for Revert to Saved, with the ref
+   * as it now stands. Null when the person cancels a step the read needs.
+   * Only `LocusFileHost` has it: a desktop path or a web file handle is read
+   * by the caller directly.
+   */
+  reread?(ref: FileRef): Promise<{ ref: FileRef; bytes: Uint8Array } | null>
+
+  /**
    * Write arbitrary bytes out to a user-chosen location (e.g. a `.glb`).
    *
    * Unlike save/saveAs this is a one-shot "write a copy out" — it never tracks
@@ -235,6 +244,14 @@ export interface ExportFileType {
 
 // WebFileHost is statically imported — it's always needed for the web build.
 import { WebFileHost } from './webFileHost'
+import { LocusFileHost, type LocusFileHostDeps } from './locusFileHost'
+
+/** A Locus host's picker and sign-in prompt before App supplies them. */
+const UNWIRED_LOCUS: LocusFileHostDeps = {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- programming error: App supplies the picker
+  pick: () => Promise.reject(new Error('The Locus file picker is not available here')),
+  requestSignIn: () => Promise.resolve(false),
+}
 
 /**
  * True when running inside the Tauri desktop shell.
@@ -247,9 +264,11 @@ export const isTauri: boolean =
  * Return the appropriate FileHost for the current platform.
  *
  * Under Tauri, TauriFileHost is imported dynamically (lazy) so its Tauri-only
- * imports never appear in the web bundle.  The web path always gets WebFileHost.
+ * imports never appear in the web bundle. A web build with `VITE_HEW_LOCUS=1`
+ * gets LocusFileHost, with `locus`'s picker and sign-in prompt, and never the
+ * browser's own pickers; any other web build gets WebFileHost.
  */
-export function makeFileHost(): FileHost {
+export function makeFileHost(locus: LocusFileHostDeps = UNWIRED_LOCUS): FileHost {
   if (isTauri) {
     // Dynamic import so the web bundle never pulls in TauriFileHost or its
     // Tauri dependencies.  makeFileHost() is called once (in a useRef) so
@@ -269,5 +288,6 @@ export function makeFileHost(): FileHost {
       writeTo: (path, bytes, format) => hostPromise.then((h) => h.writeTo(path, bytes, format)),
     }
   }
+  if (import.meta.env.VITE_HEW_LOCUS === '1') return new LocusFileHost(locus)
   return new WebFileHost()
 }

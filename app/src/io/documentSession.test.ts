@@ -458,6 +458,12 @@ describe('canRevertToSaved', () => {
     expect(canRevertToSaved(dirty({ getFile: () => undefined }))).toBe(true)
   })
 
+  it('is true for a changed document bound to a file in Locus', () => {
+    const locus = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: null, revision: 'r1' }
+    expect(canRevertToSaved(dirty(locus))).toBe(true)
+    expect(canRevertToSaved(dirty(locus, { dirty: false }))).toBe(false)
+  })
+
   it('is false when clean, with no file, or with no handle to read it back through', () => {
     expect(canRevertToSaved(dirty('/tmp/a.hew', { dirty: false }))).toBe(false)
     expect(canRevertToSaved({ ...INITIAL_SESSION, dirty: true })).toBe(false)
