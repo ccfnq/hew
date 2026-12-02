@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+/**
+ * LocusFileHost against a stubbed `fetch`: the picker and the sign-in prompt
+ * are injected doubles, and every Locus request is asserted by URL and body.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LocusFileHost, WRITE_ATTEMPTS, isLocusHandle, type LocusHandle, type LocusPickResult } from './locusFileHost'
+import type { FileRef } from './fileHost'
+import { StaleSaveError, UnavailableError } from '../locus/api'
+
+function json(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function model(bytes: number[], revision: string): Response {
+  return new Response(new Uint8Array(bytes), { status: 200, headers: { 'X-Revision': revision, 'X-Name': 'House.hew' } })
+}
+
+const handle: LocusHandle = { kind: 'locus', nodeId: 'n1', folderId: 'f1', parentId: 'p1', revision: 'r1' }
+const ref: FileRef = { name: 'House.hew', format: 'hew', handle }
+
+let fetchMock: ReturnType<typeof vi.fn>
+let pick: ReturnType<typeof vi.fn<(opts: unknown) => Promise<LocusPickResult | null>>>
+let requestSignIn: ReturnType<typeof vi.fn<() => Promise<boolean>>>
+let host: LocusFileHost
+
+/** The request `fetch` received for `url`, by its order among those to that URL. */
+function requestTo(url: string, nth = 0): RequestInit {
+  const calls = fetchMock.mock.calls.filter(([u]) => u === url) as Array<[string, RequestInit]>
+  const call = calls[nth]
+  if (call === undefined) throw new Error(`no request ${nth} to ${url}`)
+  return call[1]
+}
+
+const urls = (): string[] => fetchMock.mock.calls.map(([u]) => u as string)
+
+beforeEach(() => {
+  fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  pick = vi.fn()
+  requestSignIn = vi.fn()
+  host = new LocusFileHost({ pick, requestSignIn })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('save', () => {
+  it('uploads, writes over the node with the handle revision as base, and returns the new revision', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+
+    const saved = await host.save(new Uint8Array([1, 2, 3]), ref)
+
+    expect(urls()).toEqual(['/locus/api/uploads', '/locus/api/uploads/up1/0', '/locus/api/files/n1'])
+    const write = requestTo('/locus/api/files/n1')
+    expect(write.method).toBe('PUT')
+    expect(JSON.parse(String(write.body))).toEqual({ upload: 'up1', base_revision: 'r1' })
+    expect(saved).toEqual({ ...ref, handle: { ...handle, revision: 'r2' } })
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('with no ref, asks where to save and creates the file there', async () => {
+    pick.mockResolvedValueOnce({ folderId: 'f9', parentId: null, name: 'Shed.hew' })
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up2' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ id: 'n9', revision: 'r1' }, 201))
+
+    const saved = await host.save(new Uint8Array([1]), null)
+
+    expect(pick).toHaveBeenCalledWith({ mode: 'save', suggestedName: 'Untitled.hew' })
+    const create = requestTo('/locus/api/folders/f9/files')
+    expect(create.method).toBe('POST')
+    expect(JSON.parse(String(create.body))).toEqual({ upload: 'up2', parent: null, name: 'Shed.hew' })
+    expect(saved).toEqual({
+      name: 'Shed.hew',
+      format: 'hew',
+      handle: { kind: 'locus', nodeId: 'n9', folderId: 'f9', parentId: null, revision: 'r1' },
+    })
+  })
+
+  it('lets a stale save through unchanged', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        json({ error: 'stale', message: 'The file has moved on.', revision: 'r5', saved_by: 'Chloe Collins' }, 409),
+      )
+
+    const err = await host.save(new Uint8Array([1]), ref).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(StaleSaveError)
+    expect(err).toMatchObject({ revision: 'r5', savedBy: 'Chloe Collins' })
+    expect(urls().filter((u) => u === '/locus/api/files/n1')).toHaveLength(1)
+  })
+
+  it('retries the write with the same upload while Locus is unavailable, without uploading again', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ error: 'unavailable', message: 'Drive is not answering.' }, 503))
+      .mockResolvedValueOnce(json({ error: 'busy', message: 'Another save is in progress.' }, 409))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+
+    const pending = host.save(new Uint8Array([1]), ref)
+    await vi.runAllTimersAsync()
+    const saved = await pending
+
+    expect(urls().filter((u) => u === '/locus/api/uploads')).toHaveLength(1)
+    const writes = [0, 1, 2].map((n) => JSON.parse(String(requestTo('/locus/api/files/n1', n).body)) as unknown)
+    expect(writes).toEqual(Array(3).fill({ upload: 'up1', base_revision: 'r1' }))
+    expect((saved?.handle as LocusHandle).revision).toBe('r2')
+  })
+
+  it('reports Locus unavailable after its bounded attempts', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockImplementation(async () => json({ error: 'unavailable', message: 'Drive is not answering.' }, 503))
+
+    const outcome = expect(host.save(new Uint8Array([1]), ref)).rejects.toBeInstanceOf(UnavailableError)
+    await vi.runAllTimersAsync()
+    await outcome
+    expect(urls().filter((u) => u === '/locus/api/files/n1')).toHaveLength(WRITE_ATTEMPTS)
+  })
+
+  it('asks for a sign-in when the popup could not open, then carries on', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    requestSignIn.mockResolvedValueOnce(true)
+    fetchMock
+      .mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+
+    const saved = await host.save(new Uint8Array([1]), ref)
+
+    expect(requestSignIn).toHaveBeenCalledOnce()
+    expect(urls()).toEqual([
+      '/locus/api/uploads',
+      '/locus/api/uploads',
+      '/locus/api/uploads/up1/0',
+      '/locus/api/files/n1',
+    ])
+    expect((saved?.handle as LocusHandle).revision).toBe('r2')
+  })
+
+  it('ends as a cancel when the person declines to sign in', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    requestSignIn.mockResolvedValueOnce(false)
+    fetchMock.mockResolvedValueOnce(json({ error: 'signed_out' }, 401))
+
+    expect(await host.save(new Uint8Array([1]), ref)).toBeNull()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+})
+
+describe('open', () => {
+  it('reads the picked file and binds it at the revision its bytes are', async () => {
+    pick.mockResolvedValueOnce({ folderId: 'f1', parentId: 'p1', nodeId: 'n1', name: 'House.hew' })
+    fetchMock.mockResolvedValueOnce(model([7, 8], 'r3'))
+
+    const opened = await host.openAny()
+
+    expect(pick).toHaveBeenCalledWith({ mode: 'open' })
+    expect(urls()).toEqual(['/locus/api/files/n1'])
+    expect(opened).toEqual({ kind: 'hew', name: 'House.hew', bytes: new Uint8Array([7, 8]), handle: { ...handle, revision: 'r3' } })
+  })
+
+  it('binds a picked .skp as the document file, and imports other formats unbound', async () => {
+    pick
+      .mockResolvedValueOnce({ folderId: 'f1', parentId: null, nodeId: 'n2', name: 'Deck.skp' })
+      .mockResolvedValueOnce({ folderId: 'f1', parentId: null, nodeId: 'n3', name: 'Part.stl' })
+    fetchMock.mockResolvedValueOnce(model([1], 'r1')).mockResolvedValueOnce(model([2], 'r1'))
+
+    const skp = await host.openAny()
+    expect(skp).toMatchObject({ kind: 'skp', name: 'Deck.skp', handle: { kind: 'locus', nodeId: 'n2' } })
+    const stl = await host.openAny()
+    expect(stl).toEqual({ kind: 'stl', name: 'Part.stl', bytes: new Uint8Array([2]) })
+  })
+
+  it('is a cancel when the picker is closed', async () => {
+    pick.mockResolvedValueOnce(null)
+    expect(await host.openAny()).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('reread', () => {
+  it('reads the bound file again and moves the ref to the revision read', async () => {
+    fetchMock.mockResolvedValueOnce(model([9], 'r4'))
+    const again = await host.reread(ref)
+    expect(urls()).toEqual(['/locus/api/files/n1'])
+    expect(again).toEqual({ ref: { ...ref, handle: { ...handle, revision: 'r4' } }, bytes: new Uint8Array([9]) })
+  })
+})
+
+describe('isLocusHandle', () => {
+  it('knows a Locus handle from a desktop path or a web file handle', () => {
+    expect(isLocusHandle(handle)).toBe(true)
+    expect(isLocusHandle('/Users/me/House.hew')).toBe(false)
+    expect(isLocusHandle(null)).toBe(false)
+    expect(isLocusHandle({ getFile: () => null })).toBe(false)
+  })
+})
