@@ -14,6 +14,7 @@ import {
   SignInRequiredError,
   StaleSaveError,
   WRITE_POLL_FAST_MS,
+  pendingWriteCount,
   WRITE_RETRY_BACKOFF_MS,
 } from '../locus/api'
 import { syncEditRegistration } from '../library/editRegistration'
@@ -290,6 +291,20 @@ describe('LocusLibraryStore', () => {
       const outcome = expect(store.write('Chair.hew', bytesOf('chair'))).rejects.toBeInstanceOf(LibraryRefusedError)
       await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
       await outcome
+    })
+
+    it('a thumbnail upload polled in the background is not a save in progress', async () => {
+      vi.useFakeTimers()
+      const hash = 'd'.repeat(64)
+      const { store } = harness({
+        [`PUT /library/thumbnails/${hash}`]: () => queued(),
+        'GET /writes/w1': () => new Response(null, { status: 204 }),
+      })
+      const writing = store.writeThumbnail(hash, new Uint8Array([1]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(pendingWriteCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+      await writing
     })
 
     it('removes an item and writes a thumbnail through the poll', async () => {

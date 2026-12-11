@@ -338,6 +338,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
               body: new Uint8Array(png),
             },
             fetchLocus,
+            { track: false },
           ),
         )
       } catch (err) {

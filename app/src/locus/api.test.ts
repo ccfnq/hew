@@ -567,15 +567,15 @@ describe('locusWrite', () => {
     await outcome
   })
 
-  it('sends the write again when the poll reports it refused as busy', async () => {
+  it('throws a busy refusal the poll reports, without sending the write again', async () => {
     vi.useFakeTimers()
     fetchMock
       .mockResolvedValueOnce(queuedAnswer())
       .mockResolvedValueOnce(json({ error: 'busy', message: 'busy' }, 409))
-      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
-    const pending = locusWrite('/files/f1', { method: 'PUT' })
-    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS + WRITE_RETRY_BACKOFF_MS)
-    expect((await pending).status).toBe(200)
+    const outcome = expect(locusWrite('/files/f1', { method: 'PUT' })).rejects.toBeInstanceOf(BusyError)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS + WRITE_RETRY_BACKOFF_MS * WRITE_ATTEMPTS)
+    await outcome
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/locus/api/files/f1')).toHaveLength(1)
   })
 
   it('polls once a second for 10 s, then every 5 s', async () => {
@@ -604,7 +604,7 @@ describe('locusWrite', () => {
     expect(pendingWriteCount()).toBe(0)
   })
 
-  it('keeps polling through a 502 on the poll and sends again after WRITE_ATTEMPTS in a row', async () => {
+  it('keeps polling through a 502 on the poll', async () => {
     vi.useFakeTimers()
     fetchMock
       .mockResolvedValueOnce(queuedAnswer())
@@ -613,6 +613,49 @@ describe('locusWrite', () => {
     const pending = locusWrite('/files/f1', { method: 'PUT' })
     await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
     expect((await pending).status).toBe(200)
+  })
+
+  it('waits out a 429 on the poll and keeps polling, with the write sent once', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(throttled('7'))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = locusWrite('/files/f1', { method: 'PUT' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS + 7000 + WRITE_POLL_FAST_MS)
+    expect((await pending).status).toBe(200)
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/locus/api/files/f1')).toHaveLength(1)
+  })
+
+  it('keeps polling through any number of 502-504 answers, with the write sent once', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValueOnce(queuedAnswer())
+    for (let n = 0; n < WRITE_ATTEMPTS * 2; n++) fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }))
+    fetchMock.mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = locusWrite('/files/f1', { method: 'PUT' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * (WRITE_ATTEMPTS * 2 + 1))
+    expect((await pending).status).toBe(200)
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/locus/api/files/f1')).toHaveLength(1)
+  })
+
+  it('surfaces the 503 unavailable a poll reports as the write outcome, never sending it again', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(json({ error: 'unavailable', message: 'Google Drive did not answer.' }, 503))
+    const outcome = expect(locusWrite('/files/f1', { method: 'PUT' })).rejects.toBeInstanceOf(UnavailableError)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS + WRITE_RETRY_BACKOFF_MS * WRITE_ATTEMPTS)
+    await outcome
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/locus/api/files/f1')).toHaveLength(1)
+  })
+
+  it('does not count a write polled with track: false as pending', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValueOnce(pendingAnswer()).mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = pollWrite('w1', locusFetch, { track: false })
+    expect(pendingWriteCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
+    await pending
   })
 
   it('counts a write being polled as pending', async () => {

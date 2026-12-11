@@ -104,8 +104,11 @@ export class ForbiddenError extends LocusRequestError {
 
 /** Locus or its storage could not be reached; the same request may be retried. */
 export class UnavailableError extends LocusRequestError {
-  constructor(status: number, message: string) {
+  /** Locus's own `error` code (`unavailable`) when the answer came from Locus, null for a proxy's. */
+  readonly code: string | null
+  constructor(status: number, message: string, code: string | null = null) {
     super(status, message)
+    this.code = code
     this.name = 'UnavailableError'
   }
 }
@@ -264,7 +267,7 @@ async function refusal(res: Response): Promise<LocusRequestError> {
   if (res.status === 403) return new ForbiddenError(message)
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name
   if (res.status === 429) return new RateLimitedError(message, retryAfterSeconds(res.headers.get('Retry-After')))
-  if (isUnavailableStatus(res.status)) return new UnavailableError(res.status, message)
+  if (isUnavailableStatus(res.status)) return new UnavailableError(res.status, message, typeof body.error === 'string' ? body.error : null)
   return new LocusRequestError(res.status, message)
 }
 
@@ -297,14 +300,16 @@ export async function retryWrite<T>(send: () => Promise<T>): Promise<T> {
       return await send()
     } catch (err) {
       const retryable =
-        (err instanceof UnavailableError && !(err instanceof WriteTimedOutError)) ||
-        err instanceof BusyError ||
-        err instanceof RateLimitedError
+        !recorded.has(err as object) &&
+        (err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError)
       if (!retryable || attempt >= WRITE_ATTEMPTS) throw err
       await sleep(err instanceof RateLimitedError ? err.retryAfter * 1000 : WRITE_RETRY_BACKOFF_MS)
     }
   }
 }
+
+/** Errors that say how a write Locus had already recorded went. `retryWrite` never sends that write again. */
+const recorded = new WeakSet<object>()
 
 /** A queued write was still pending when `WRITE_POLL_WINDOW_MS` ran out. It is
  *  unavailable to the caller, but never sent again: Locus may still make it. */
@@ -313,6 +318,7 @@ export class WriteTimedOutError extends UnavailableError {
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
     super(504, 'Locus did not finish the write in time')
     this.name = 'WriteTimedOutError'
+    recorded.add(this)
   }
 }
 
@@ -365,15 +371,23 @@ async function stillPending(res: Response, id: string): Promise<boolean> {
  * Polls `GET writes/{id}` until the write is done, every `WRITE_POLL_FAST_MS`
  * for the first `WRITE_POLL_FAST_WINDOW_MS`, then every `WRITE_POLL_SLOW_MS`,
  * for up to `WRITE_POLL_WINDOW_MS` (then `WriteTimedOutError`). Resolves to the
- * response the synchronous call would have given; a refused write is thrown as
- * that refusal's error. A poll that finds Locus unavailable is tried again,
- * `WRITE_ATTEMPTS` times in a row, before it is thrown.
+ * response the synchronous call would have given. The write is already
+ * recorded, so it is never sent again: a 429 waits its Retry-After and a
+ * proxy's 502-504 or 520-527 waits for the next poll, both inside the window;
+ * any other refusal, Locus's own 503 `unavailable` included, is thrown as the
+ * write's outcome. `track: false` keeps a background write out of
+ * `pendingWriteCount`.
  */
-export async function pollWrite(id: string, fetcher: Fetcher = locusFetch): Promise<Response> {
+export async function pollWrite(
+  id: string,
+  fetcher: Fetcher = locusFetch,
+  { track = true }: { track?: boolean } = {},
+): Promise<Response> {
   let waited = 0
-  let unavailable = 0
-  pendingWrites++
-  notifyPending()
+  if (track) {
+    pendingWrites++
+    notifyPending()
+  }
   try {
     for (;;) {
       const wait = waited < WRITE_POLL_FAST_WINDOW_MS ? WRITE_POLL_FAST_MS : WRITE_POLL_SLOW_MS
@@ -381,16 +395,23 @@ export async function pollWrite(id: string, fetcher: Fetcher = locusFetch): Prom
       waited += wait
       try {
         const res = await fetcher(`/writes/${encodeURIComponent(id)}`)
-        unavailable = 0
         if (!(await stillPending(res, id))) return res
       } catch (err) {
-        if (!(err instanceof UnavailableError) || ++unavailable >= WRITE_ATTEMPTS) throw err
+        if (err instanceof RateLimitedError) {
+          await sleep(err.retryAfter * 1000)
+          waited += err.retryAfter * 1000
+        } else if (!(err instanceof UnavailableError) || err.code !== null) {
+          if (typeof err === 'object' && err !== null) recorded.add(err)
+          throw err
+        }
       }
       if (waited >= WRITE_POLL_WINDOW_MS) throw new WriteTimedOutError()
     }
   } finally {
-    pendingWrites--
-    notifyPending()
+    if (track) {
+      pendingWrites--
+      notifyPending()
+    }
   }
 }
 
@@ -400,14 +421,19 @@ export async function pollWrite(id: string, fetcher: Fetcher = locusFetch): Prom
  * to its outcome (`pollWrite`); any other answer is the write's own, as an
  * older Locus gives it. Retries as `retryWrite` does, the whole write again.
  */
-export function locusWrite(path: string, init: RequestInit = {}, fetcher: Fetcher = locusFetch): Promise<Response> {
+export function locusWrite(
+  path: string,
+  init: RequestInit = {},
+  fetcher: Fetcher = locusFetch,
+  options: { track?: boolean } = {},
+): Promise<Response> {
   return retryWrite(async () => {
     const headers = new Headers(init.headers)
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
     headers.set('Prefer', 'respond-async')
     const res = await fetcher(path, { ...init, headers })
     const id = await queuedWriteId(res.clone())
-    return id === null ? res : pollWrite(id, fetcher)
+    return id === null ? res : pollWrite(id, fetcher, options)
   })
 }
 
