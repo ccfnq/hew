@@ -321,7 +321,7 @@ export const WRITE_POLL_FAST_MS = 1000
 export const WRITE_POLL_FAST_WINDOW_MS = 10_000
 /** ...and this long after that. */
 export const WRITE_POLL_SLOW_MS = 5000
-/** A queued write that is still pending after this long is treated as unavailable. */
+/** How long a queued write may stay pending before it is treated as unavailable, when Locus names no `poll_until`. */
 export const WRITE_POLL_WINDOW_MS = 30 * 60 * 1000
 
 /** How many writes are waiting on Locus right now, for the document's "Saving…". */
@@ -344,28 +344,43 @@ export function pendingWriteCount(): number {
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>
 
-/** The queued write's id when `res` is Locus accepting it for later (202 with `Preference-Applied`). */
-async function queuedWriteId(res: Response): Promise<string | null> {
+/** A write Locus accepted for later: its id, and when Locus stops expecting it to finish (epoch ms), if it says. */
+interface QueuedWrite {
+  id: string
+  pollUntil: number | null
+}
+
+/** `poll_until` as epoch milliseconds, or null when Locus sent none or sent something that is not a time. */
+function pollUntilOf(body: { poll_until?: unknown } | null): number | null {
+  if (typeof body?.poll_until !== 'string') return null
+  const until = Date.parse(body.poll_until)
+  return Number.isNaN(until) ? null : until
+}
+
+/** The queued write when `res` is Locus accepting it for later (202 with `Preference-Applied`). */
+async function queuedWrite(res: Response): Promise<QueuedWrite | null> {
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and token
   if (res.status !== 202 || !(res.headers.get('Preference-Applied') ?? '').toLowerCase().includes('respond-async')) {
     return null
   }
-  const body = (await res.json().catch(() => null)) as { write?: unknown } | null
-  return typeof body?.write === 'string' && body.write !== '' ? body.write : null
+  const body = (await res.json().catch(() => null)) as { write?: unknown; poll_until?: unknown } | null
+  return typeof body?.write === 'string' && body.write !== '' ? { id: body.write, pollUntil: pollUntilOf(body) } : null
 }
 
-/** Whether a 200 from `GET writes/{id}` says the write is still waiting. */
-async function stillPending(res: Response, id: string): Promise<boolean> {
-  if (res.status !== 200) return false
-  const body = (await res.clone().json().catch(() => null)) as { write?: unknown; state?: unknown } | null
-  return body !== null && typeof body === 'object' && body.write === id && typeof body.state === 'string'
+/** What a 200 from `GET writes/{id}` says: whether the write is still waiting, and until when to ask. */
+async function pendingState(res: Response, id: string): Promise<{ pending: boolean; pollUntil: number | null }> {
+  if (res.status !== 200) return { pending: false, pollUntil: null }
+  const body = (await res.clone().json().catch(() => null)) as { write?: unknown; state?: unknown; poll_until?: unknown } | null
+  const pending = body !== null && typeof body === 'object' && body.write === id && typeof body.state === 'string'
+  return { pending, pollUntil: pending ? pollUntilOf(body) : null }
 }
 
 /**
  * Polls `GET writes/{id}` until the write is done, every `WRITE_POLL_FAST_MS`
  * for the first `WRITE_POLL_FAST_WINDOW_MS`, then every `WRITE_POLL_SLOW_MS`,
- * for up to `WRITE_POLL_WINDOW_MS` (then `WriteTimedOutError`). Resolves to the
- * response the synchronous call would have given. The write is already
+ * until the time Locus names in `poll_until` (the latest answer's), or for up
+ * to `WRITE_POLL_WINDOW_MS` when it names none (then `WriteTimedOutError`).
+ * Resolves to the response the synchronous call would have given. The write is already
  * recorded, so it is never sent again: a 429 waits its Retry-After and a
  * proxy's 502-504 or 520-527 waits for the next poll, both inside the window;
  * any other refusal, Locus's own 503 `unavailable` included, is thrown as the
@@ -375,9 +390,10 @@ async function stillPending(res: Response, id: string): Promise<boolean> {
 export async function pollWrite(
   id: string,
   fetcher: Fetcher = locusFetch,
-  { track = true }: { track?: boolean } = {},
+  { track = true, pollUntil = null }: { track?: boolean; pollUntil?: number | null } = {},
 ): Promise<Response> {
   let waited = 0
+  let until = pollUntil
   if (track) {
     pendingWrites++
     notifyPending()
@@ -389,7 +405,9 @@ export async function pollWrite(
       waited += wait
       try {
         const res = await fetcher(`/writes/${encodeURIComponent(id)}`)
-        if (!(await stillPending(res, id))) return res
+        const state = await pendingState(res, id)
+        if (!state.pending) return res
+        until = state.pollUntil ?? until
       } catch (err) {
         if (err instanceof RateLimitedError) {
           await sleep(err.retryAfter * 1000)
@@ -398,7 +416,7 @@ export async function pollWrite(
           throw err
         }
       }
-      if (waited >= WRITE_POLL_WINDOW_MS) throw new WriteTimedOutError()
+      if (until === null ? waited >= WRITE_POLL_WINDOW_MS : Date.now() >= until) throw new WriteTimedOutError()
     }
   } finally {
     if (track) {
@@ -423,19 +441,23 @@ export async function locusWrite<D = never>(
   fetcher: Fetcher = locusFetch,
   { track, run = (step) => step() }: { track?: boolean; run?: <T>(step: () => Promise<T>) => Promise<T | D> } = {},
 ): Promise<Response | D> {
+  // One key for every send of this write, so a resend after a lost answer is the same write to Locus.
+  const key = crypto.randomUUID()
   const sent = await run(() =>
-    retryWrite(async (): Promise<{ response: Response } | { write: string }> => {
+    retryWrite(async (): Promise<{ response: Response } | { queued: QueuedWrite }> => {
       const headers = new Headers(init.headers)
       // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
       headers.set('Prefer', 'respond-async')
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name
+      headers.set('Idempotency-Key', key)
       const res = await fetcher(path, { ...init, headers })
-      const id = await queuedWriteId(res.clone())
-      return id === null ? { response: res } : { write: id }
+      const queued = await queuedWrite(res.clone())
+      return queued === null ? { response: res } : { queued }
     }),
   )
-  if (typeof sent !== 'object' || sent === null || !('write' in sent || 'response' in sent)) return sent as D
+  if (typeof sent !== 'object' || sent === null || !('queued' in sent || 'response' in sent)) return sent as D
   if ('response' in sent) return sent.response
-  const polled = await run(() => pollWrite(sent.write, fetcher, { track }))
+  const polled = await run(() => pollWrite(sent.queued.id, fetcher, { track, pollUntil: sent.queued.pollUntil }))
   return polled
 }
 

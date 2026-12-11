@@ -668,3 +668,70 @@ describe('locusWrite', () => {
     expect(pendingWriteCount()).toBe(0)
   })
 })
+
+describe('locusWrite poll window', () => {
+  function queuedUntil(until: number): Response {
+    return new Response(JSON.stringify({ write: 'w1', state: 'queued', poll_until: new Date(until).toISOString() }), {
+      status: 202,
+      headers: { 'Content-Type': 'application/json', 'Preference-Applied': 'respond-async' },
+    })
+  }
+  const pendingUntil = (until: number): Response => json({ write: 'w1', state: 'queued', poll_until: new Date(until).toISOString() }, 200)
+
+  it('polls until the time Locus names, past the fallback window', async () => {
+    vi.useFakeTimers()
+    const until = Date.now() + WRITE_POLL_WINDOW_MS + 20 * 60 * 1000
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/writes/w1') ? pendingAnswer() : queuedUntil(until)))
+    let settled = false
+    const outcome = locusWrite('/files/f1', { method: 'PUT' }).then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_WINDOW_MS + WRITE_POLL_SLOW_MS * 2)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(20 * 60 * 1000 + WRITE_POLL_SLOW_MS)
+    await outcome
+    expect(settled).toBe(true)
+  })
+
+  it('times out at the time Locus names, before the fallback window', async () => {
+    vi.useFakeTimers()
+    const until = Date.now() + 2 * 60 * 1000
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/writes/w1') ? pendingAnswer() : queuedUntil(until)))
+    const outcome = expect(locusWrite('/files/f1', { method: 'PUT' })).rejects.toBeInstanceOf(WriteTimedOutError)
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000 + WRITE_POLL_SLOW_MS)
+    await outcome
+  })
+
+  it('follows the time each queued answer names', async () => {
+    vi.useFakeTimers()
+    const first = Date.now() + 60 * 1000
+    const later = Date.now() + 10 * 60 * 1000
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/writes/w1') ? pendingUntil(later) : queuedUntil(first)))
+    let rejected = false
+    const outcome = locusWrite('/files/f1', { method: 'PUT' }).catch(() => (rejected = true))
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(rejected).toBe(false)
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + WRITE_POLL_SLOW_MS * 2)
+    await outcome
+    expect(rejected).toBe(true)
+  })
+})
+
+describe('locusWrite idempotency', () => {
+  it('sends one Idempotency-Key for every attempt at a write, and a new one for the next write', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+      .mockResolvedValueOnce(json({ revision: 'r3' }, 200))
+    const first = locusWrite('/files/f1', { method: 'PUT' })
+    await vi.advanceTimersByTimeAsync(WRITE_RETRY_BACKOFF_MS)
+    await first
+    await locusWrite('/files/f1', { method: 'PUT' })
+    const keys = fetchMock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers).get('Idempotency-Key'))
+    expect(keys[0]).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).not.toBe(keys[0])
+  })
+})
