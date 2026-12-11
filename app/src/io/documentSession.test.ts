@@ -103,6 +103,12 @@ describe('documentSession', () => {
   })
 
   describe('saveStateLabel (— "Edited just now" indicator)', () => {
+    it('says Saving… while a write is waiting on Locus, over the edited or saved state', () => {
+      const state = afterMutation(INITIAL_SESSION, NOW, false)
+      expect(saveStateLabel(state, NOW, true)).toBe('Saving…')
+      expect(saveStateLabel(INITIAL_SESSION, NOW, true)).toBe('Saving…')
+    })
+
     it('is blank for a fresh document with no edit/save history', () => {
       expect(saveStateLabel(INITIAL_SESSION, NOW)).toBe('')
     })

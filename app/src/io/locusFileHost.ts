@@ -12,7 +12,7 @@
  * runs the same step again; declining makes the open or save a cancel.
  *
  * A save uploads the bytes once and names that upload in the write, which
- * `retryWrite` sends. A `StaleSaveError` (the file moved on since it was
+ * `locusWrite` sends. A `StaleSaveError` (the file moved on since it was
  * opened) is never retried; it reaches the caller unchanged.
  *
  * A `.skp` in Locus is never written: its Save writes `<name>.hew` beside it
@@ -34,7 +34,7 @@ import {
   SignInRequiredError,
   StaleSaveError,
   locusFetch,
-  retryWrite,
+  locusWrite,
   uploadModel,
 } from '../locus/api'
 
@@ -297,15 +297,13 @@ export class LocusFileHost implements FileHost {
     }
   }
 
-  /** Sends a save's write (`retryWrite`). Returns the JSON answer. */
+  /** Sends a save's write (`locusWrite`: retried, and polled when Locus queues it). Returns the JSON answer. */
   private async write(path: string, method: 'PUT' | 'POST', body: Record<string, unknown>): Promise<unknown> {
-    const res = await retryWrite(() =>
-      locusFetch(path, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-    )
+    const res = await locusWrite(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
     return (await res.json()) as unknown
   }
 

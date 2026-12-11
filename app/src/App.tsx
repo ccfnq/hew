@@ -164,7 +164,16 @@ import { LocusNameDialog } from './locus/LocusNameDialog'
 import { pickerRequests } from './locus/pickerRequests'
 import { clearBootHash, parseBootEntry, type BootEntry } from './locus/bootEntry'
 import { isLocusHandle } from './io/locusHandle'
-import { BusyError, ForbiddenError, LocusRequestError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
+import {
+  BusyError,
+  ForbiddenError,
+  LocusRequestError,
+  RateLimitedError,
+  StaleSaveError,
+  UnavailableError,
+  pendingWriteCount,
+  subscribePendingWrites,
+} from './locus/api'
 import { StaleSaveDialog } from './panels/StaleSaveDialog'
 import type { LocusPickOptions } from './io/locusFileHost'
 import { readBoundFile } from './io/readBoundFile'
@@ -896,6 +905,7 @@ export default function App() {
   }
   /** Document session: currentRef + dirty flag. */
   const [docSession, setDocSession] = useState<DocSessionState>(INITIAL_SESSION)
+  const savingToLocus = useSyncExternalStore(subscribePendingWrites, () => pendingWriteCount() > 0)
   // File ▸ Revert to Saved has a file to return to and changes to throw away.
   const revertable = canRevertToSaved(docSession)
   /** Ticks purely to refresh the "Edited/Saved <relative time>" indicator —
@@ -9652,7 +9662,7 @@ export default function App() {
           and macOS keep native decorations, so their OS caption (which reflects
           setTitle) is the title bar — no custom one. */}
       {isTauri && isLinux && (
-        <TitleBar name={shownDocumentName} saveState={saveStateLabel(docSession, nowTick)} />
+        <TitleBar name={shownDocumentName} saveState={saveStateLabel(docSession, nowTick, savingToLocus)} />
       )}
 
       {/* App bar / menu bar.
@@ -9664,7 +9674,7 @@ export default function App() {
           hidden here in that case. */}
       <MenuBar
         name={shownDocumentName}
-        saveState={saveStateLabel(docSession, nowTick)}
+        saveState={saveStateLabel(docSession, nowTick, savingToLocus)}
         nativeMenuBar={isTauri && isMac}
         hideTitle={isTauri && (isLinux || isWindows)}
         onNew={newDocument}

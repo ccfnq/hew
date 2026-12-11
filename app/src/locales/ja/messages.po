@@ -9756,6 +9756,7 @@ msgstr ""
 msgid "Saving the report…"
 msgstr ""
 
+#: src/io/documentSession.ts
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "Saving…"

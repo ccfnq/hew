@@ -9649,6 +9649,7 @@ msgstr "تم الحفظ أمس"
 msgid "Saving the report…"
 msgstr "جارٍ حفظ التقرير…"
 
+#: src/io/documentSession.ts
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "Saving…"

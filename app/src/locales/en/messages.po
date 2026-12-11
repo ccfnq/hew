@@ -9762,6 +9762,7 @@ msgstr "Saved yesterday"
 msgid "Saving the report…"
 msgstr "Saving the report…"
 
+#: src/io/documentSession.ts
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "Saving…"

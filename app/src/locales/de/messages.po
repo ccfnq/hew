@@ -9614,6 +9614,7 @@ msgstr "Gestern gespeichert"
 msgid "Saving the report…"
 msgstr "Bericht wird gespeichert …"
 
+#: src/io/documentSession.ts
 #: src/panels/ReportBugDialog.tsx
 #: src/panels/UnsavedChangesDialog.tsx
 msgid "Saving…"

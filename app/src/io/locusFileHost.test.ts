@@ -9,7 +9,7 @@ import { COPY_NAME_ATTEMPTS, LocusFileHost, copyName, type LocusPickResult } fro
 import { isLocusHandle, type LocusHandle } from './locusHandle'
 import { WebFileHost } from './webFileHost'
 import type { FileRef } from './fileHost'
-import { NameTakenError, StaleSaveError, UnavailableError, WRITE_ATTEMPTS } from '../locus/api'
+import { NameTakenError, StaleSaveError, UnavailableError, WRITE_ATTEMPTS, WRITE_POLL_FAST_MS } from '../locus/api'
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -438,5 +438,61 @@ describe('isLocusHandle', () => {
     expect(isLocusHandle('/Users/me/House.hew')).toBe(false)
     expect(isLocusHandle(null)).toBe(false)
     expect(isLocusHandle({ getFile: () => null })).toBe(false)
+  })
+})
+
+describe('writes Locus queues', () => {
+  const queued = (): Response =>
+    new Response(JSON.stringify({ write: 'w1', state: 'queued' }), {
+      status: 202,
+      headers: { 'Content-Type': 'application/json', 'Preference-Applied': 'respond-async' },
+    })
+
+  it('a save sends the preference, polls to the outcome and stores the revision', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(queued())
+      .mockResolvedValueOnce(json({ write: 'w1', state: 'queued' }, 200))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+
+    const saving = host.save(new Uint8Array([1]), ref)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
+    const saved = await saving
+
+    expect(new Headers(requestTo('/locus/api/files/n1').headers).get('Prefer')).toBe('respond-async')
+    expect(urls().slice(-3)).toEqual(['/locus/api/files/n1', '/locus/api/writes/w1', '/locus/api/writes/w1'])
+    expect(saved).toEqual({ ...ref, handle: { ...handle, revision: 'r2' } })
+  })
+
+  it('a stale refusal from the poll reaches the caller as a StaleSaveError', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(queued())
+      .mockResolvedValueOnce(json({ error: 'stale', message: 'moved on', revision: 'r5', saved_by: 'Chloe Collins' }, 409))
+
+    const outcome = expect(host.save(new Uint8Array([1]), ref)).rejects.toMatchObject({ revision: 'r5', savedBy: 'Chloe Collins' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+    await outcome
+  })
+
+  it('Save As creates the file from the polled 201 answer', async () => {
+    vi.useFakeTimers()
+    pick.mockResolvedValueOnce({ folderId: 'f9', parentId: null, name: 'Shed.hew' })
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up2' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(queued())
+      .mockResolvedValueOnce(json({ id: 'n9', revision: 'r1' }, 201))
+
+    const saving = host.saveAs(new Uint8Array([1]), 'Shed.hew')
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+    const saved = await saving
+
+    expect(new Headers(requestTo('/locus/api/folders/f9/files').headers).get('Prefer')).toBe('respond-async')
+    expect(saved?.handle).toEqual({ kind: 'locus', nodeId: 'n9', folderId: 'f9', parentId: null, revision: 'r1' })
   })
 })

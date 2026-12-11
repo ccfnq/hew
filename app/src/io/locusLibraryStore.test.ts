@@ -13,6 +13,7 @@ import {
   LocusRequestError,
   SignInRequiredError,
   StaleSaveError,
+  WRITE_POLL_FAST_MS,
   WRITE_RETRY_BACKOFF_MS,
 } from '../locus/api'
 import { syncEditRegistration } from '../library/editRegistration'
@@ -244,6 +245,74 @@ describe('LocusLibraryStore', () => {
     await store.writeThumbnail(hash, png)
     expect(await store.readThumbnail(hash)).toEqual(png)
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([`PUT /library/thumbnails/${hash}`])
+  })
+
+  describe('writes Locus queues', () => {
+    const queued = (): Response =>
+      new Response(JSON.stringify({ write: 'w1', state: 'queued' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json', 'Preference-Applied': 'respond-async' },
+      })
+    const prefers = (init: RequestInit): string | null => new Headers(init.headers).get('Prefer')
+
+    it('writes an item, polls to the item Locus made and remembers its revision', async () => {
+      vi.useFakeTimers()
+      let sent: RequestInit = {}
+      const { store, calls } = harness({
+        'PUT /library/Chair.hew': (_p, init) => {
+          sent = init
+          return queued()
+        },
+        'GET /writes/w1': () => json({ file_name: 'Chair.hew', size: 5, mtime_ms: 1, revision: 'r7' }),
+        'GET /library': () => json([{ file_name: 'Chair.hew', size: 1, mtime_ms: 1, revision: 'r1' }]),
+      })
+      await store.list()
+      for (let n = 0; n < 2; n++) {
+        const writing = store.write('Chair.hew', bytesOf('chair'))
+        await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+        await writing
+      }
+      expect(prefers(sent)).toBe('respond-async')
+      expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
+        { upload: 'upload-1', base_revision: 'r1' },
+        { upload: 'upload-1', base_revision: 'r7' },
+      ])
+    })
+
+    it('a stale item refusal through the poll is the same refusal', async () => {
+      vi.useFakeTimers()
+      const { store } = harness({
+        'PUT /library/Chair.hew': () => queued(),
+        'GET /writes/w1': () => {
+          throw new StaleSaveError('moved on', 'r9', null, 'Chloe Collins', null)
+        },
+      })
+      const outcome = expect(store.write('Chair.hew', bytesOf('chair'))).rejects.toBeInstanceOf(LibraryRefusedError)
+      await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+      await outcome
+    })
+
+    it('removes an item and writes a thumbnail through the poll', async () => {
+      vi.useFakeTimers()
+      const hash = 'c'.repeat(64)
+      const prefer: Array<string | null> = []
+      const { store, calls } = harness({
+        'DELETE /library/Chair.hew': (_p, init) => {
+          prefer.push(prefers(init))
+          return queued()
+        },
+        [`PUT /library/thumbnails/${hash}`]: (_p, init) => {
+          prefer.push(prefers(init))
+          return queued()
+        },
+        'GET /writes/w1': () => new Response(null, { status: 204 }),
+      })
+      const done = Promise.all([store.remove('Chair.hew'), store.writeThumbnail(hash, new Uint8Array([1]))])
+      await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+      await done
+      expect(prefer).toEqual(['respond-async', 'respond-async'])
+      expect(calls.filter((c) => c.path === '/writes/w1')).toHaveLength(2)
+    })
   })
 
   it('reads a thumbnail another person stored, and answers none for an absent one', async () => {

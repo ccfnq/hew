@@ -163,9 +163,11 @@ export function deriveTitle(state: DocSessionState, libraryItemName?: string): s
  * Save button as the primary save-state cue (`02_app_shell.md`):
  * "Edited <relative time>" while dirty, "Saved <relative time>" once clean.
  * Returns "" before the document has any edit/save history yet (a fresh
- * blank document — nothing to report).
+ * blank document — nothing to report). "Saving…" replaces either while a
+ * write waits on Locus (`saving`).
  */
-export function saveStateLabel(state: DocSessionState, now: number): string {
+export function saveStateLabel(state: DocSessionState, now: number, saving = false): string {
+  if (saving) return t`Saving…`
   if (state.dirty) {
     if (state.lastEditAt === null) return t`Edited`
     const when = formatRelativeTime(state.lastEditAt, now)

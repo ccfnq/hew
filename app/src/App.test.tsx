@@ -371,7 +371,7 @@ import { clearOpenAttempt, getFailedOpen } from './log/failedOpen'
 import { clearKernelStop, getKernelStop, getPanicCapture, KERNEL_PANIC_EVENT } from './log/panicCapture'
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { resetAllChords, setChords } from './keymap/keymap'
-import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
+import { BusyError, ForbiddenError, RateLimitedError, StaleSaveError, UnavailableError, locusWrite } from './locus/api'
 import { LocusFileHost } from './io/locusFileHost'
 
 // ---------------------------------------------------------------------------
@@ -6311,6 +6311,50 @@ describe('App — saves to Locus', () => {
     expect(fakeFileHost.saveCopy.mock.calls[0][2]).toBe('hew')
     expect(await screen.findByText('House (copy).hew')).toBeInTheDocument()
     expect(screen.queryByText(/saved this model/)).not.toBeInTheDocument()
+  })
+
+  describe('a save Locus queues', () => {
+    const queued = (): Response =>
+      new Response(JSON.stringify({ write: 'w1', state: 'queued' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json', 'Preference-Applied': 'respond-async' },
+      })
+    const reply = (body: unknown, status: number): Response =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('shows Saving… while the write is polled, and drops it once done', async () => {
+      const outcomes = [queued(), reply({ write: 'w1', state: 'queued' }, 200), reply({ revision: 'r2' }, 200)]
+      vi.stubGlobal('fetch', vi.fn(async () => outcomes.shift()!))
+      await openHew()
+      vi.mocked(fakeFileHost.save).mockImplementationOnce(async (_bytes, ref) => {
+        await locusWrite('/files/n1', { method: 'PUT' })
+        return ref
+      })
+
+      triggerSave()
+
+      expect(await screen.findByText('Saving…')).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByText('Saving…')).not.toBeInTheDocument(), { timeout: 6000 })
+      expect(fakeFileHost.save).toHaveBeenCalledOnce()
+    }, 15000)
+
+    it('a stale refusal that comes through the poll opens the stale dialog as a direct one does', async () => {
+      const outcomes = [queued(), reply({ error: 'stale', message: 'The file has moved on.', revision: 'r5', saved_by: 'Chloe Collins' }, 409)]
+      vi.stubGlobal('fetch', vi.fn(async () => outcomes.shift()!))
+      await openHew()
+      vi.mocked(fakeFileHost.save).mockImplementationOnce(async (_bytes, ref) => {
+        await locusWrite('/files/n1', { method: 'PUT' })
+        return ref
+      })
+
+      triggerSave()
+
+      expect(await screen.findByText('Chloe Collins saved this model since you opened it.', {}, { timeout: 6000 })).toBeInTheDocument()
+    }, 15000)
   })
 
   it('Cancel on a stale save leaves the document unsaved', async () => {

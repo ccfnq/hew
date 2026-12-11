@@ -13,7 +13,7 @@
  * creates the item), and Locus refuses it when the item has moved on. The
  * item a window is editing (`registerEdit`) builds on the revision its bytes
  * were opened at until that window saves it, so a newer revision seen
- * meanwhile is never written over. Writes go through `retryWrite`. A refusal
+ * meanwhile is never written over. Writes go through `locusWrite`. A refusal
  * is a `LibraryRefusedError` whose message is the sentence to show.
  *
  * `subscribe` polls `library/changes`, from just before the last listing,
@@ -36,7 +36,7 @@ import {
   SignInRequiredError,
   StaleSaveError,
   locusFetch,
-  retryWrite,
+  locusWrite,
   uploadModel,
 } from '../locus/api'
 
@@ -278,12 +278,14 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       let res: Response
       try {
         res = await signedIn(() =>
-          retryWrite(() =>
-            fetchLocus(itemPath(fileName), {
+          locusWrite(
+            itemPath(fileName),
+            {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
-            }),
+            },
+            fetchLocus,
           ),
         )
       } catch (err) {
@@ -299,7 +301,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
     remove: async (fileName) => {
       try {
         await signedIn(() =>
-          retryWrite(() => fetchLocus(itemPath(fileName), { method: 'DELETE' })),
+          locusWrite(itemPath(fileName), { method: 'DELETE' }, fetchLocus),
         )
       } catch (err) {
         // An item already gone is removed.
@@ -328,12 +330,14 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       await cache.putThumbnail(key, png).catch(() => {})
       try {
         await signedIn(() =>
-          retryWrite(() =>
-            fetchLocus(`/library/thumbnails/${key}`, {
+          locusWrite(
+            `/library/thumbnails/${key}`,
+            {
               method: 'PUT',
               headers: { 'Content-Type': 'image/png' },
               body: new Uint8Array(png),
-            }),
+            },
+            fetchLocus,
           ),
         )
       } catch (err) {

@@ -296,11 +296,119 @@ export async function retryWrite<T>(send: () => Promise<T>): Promise<T> {
     try {
       return await send()
     } catch (err) {
-      const retryable = err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError
+      const retryable =
+        (err instanceof UnavailableError && !(err instanceof WriteTimedOutError)) ||
+        err instanceof BusyError ||
+        err instanceof RateLimitedError
       if (!retryable || attempt >= WRITE_ATTEMPTS) throw err
       await sleep(err instanceof RateLimitedError ? err.retryAfter * 1000 : WRITE_RETRY_BACKOFF_MS)
     }
   }
+}
+
+/** A queued write was still pending when `WRITE_POLL_WINDOW_MS` ran out. It is
+ *  unavailable to the caller, but never sent again: Locus may still make it. */
+export class WriteTimedOutError extends UnavailableError {
+  constructor() {
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
+    super(504, 'Locus did not finish the write in time')
+    this.name = 'WriteTimedOutError'
+  }
+}
+
+/** A poll waits this long between checks for the first `WRITE_POLL_FAST_WINDOW_MS`. */
+export const WRITE_POLL_FAST_MS = 1000
+export const WRITE_POLL_FAST_WINDOW_MS = 10_000
+/** ...and this long after that. */
+export const WRITE_POLL_SLOW_MS = 5000
+/** A queued write that is still pending after this long is treated as unavailable. */
+export const WRITE_POLL_WINDOW_MS = 30 * 60 * 1000
+
+/** How many writes are waiting on Locus right now, for the document's "Saving…". */
+let pendingWrites = 0
+const pendingListeners = new Set<() => void>()
+const notifyPending = (): void => pendingListeners.forEach((listener) => listener())
+
+/** `useSyncExternalStore` subscription to `pendingWriteCount`. */
+export function subscribePendingWrites(listener: () => void): () => void {
+  pendingListeners.add(listener)
+  return () => {
+    pendingListeners.delete(listener)
+  }
+}
+
+/** The number of queued writes being polled. */
+export function pendingWriteCount(): number {
+  return pendingWrites
+}
+
+type Fetcher = (path: string, init?: RequestInit) => Promise<Response>
+
+/** The queued write's id when `res` is Locus accepting it for later (202 with `Preference-Applied`). */
+async function queuedWriteId(res: Response): Promise<string | null> {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and token
+  if (res.status !== 202 || !(res.headers.get('Preference-Applied') ?? '').toLowerCase().includes('respond-async')) {
+    return null
+  }
+  const body = (await res.json().catch(() => null)) as { write?: unknown } | null
+  return typeof body?.write === 'string' && body.write !== '' ? body.write : null
+}
+
+/** Whether a 200 from `GET writes/{id}` says the write is still waiting. */
+async function stillPending(res: Response, id: string): Promise<boolean> {
+  if (res.status !== 200) return false
+  const body = (await res.clone().json().catch(() => null)) as { write?: unknown; state?: unknown } | null
+  return body !== null && typeof body === 'object' && body.write === id && typeof body.state === 'string'
+}
+
+/**
+ * Polls `GET writes/{id}` until the write is done, every `WRITE_POLL_FAST_MS`
+ * for the first `WRITE_POLL_FAST_WINDOW_MS`, then every `WRITE_POLL_SLOW_MS`,
+ * for up to `WRITE_POLL_WINDOW_MS` (then `WriteTimedOutError`). Resolves to the
+ * response the synchronous call would have given; a refused write is thrown as
+ * that refusal's error. A poll that finds Locus unavailable is tried again,
+ * `WRITE_ATTEMPTS` times in a row, before it is thrown.
+ */
+export async function pollWrite(id: string, fetcher: Fetcher = locusFetch): Promise<Response> {
+  let waited = 0
+  let unavailable = 0
+  pendingWrites++
+  notifyPending()
+  try {
+    for (;;) {
+      const wait = waited < WRITE_POLL_FAST_WINDOW_MS ? WRITE_POLL_FAST_MS : WRITE_POLL_SLOW_MS
+      await sleep(wait)
+      waited += wait
+      try {
+        const res = await fetcher(`/writes/${encodeURIComponent(id)}`)
+        unavailable = 0
+        if (!(await stillPending(res, id))) return res
+      } catch (err) {
+        if (!(err instanceof UnavailableError) || ++unavailable >= WRITE_ATTEMPTS) throw err
+      }
+      if (waited >= WRITE_POLL_WINDOW_MS) throw new WriteTimedOutError()
+    }
+  } finally {
+    pendingWrites--
+    notifyPending()
+  }
+}
+
+/**
+ * Sends a write asking Locus to answer at once (`Prefer: respond-async`) and
+ * to say later how it went. A 202 that names the preference applied is polled
+ * to its outcome (`pollWrite`); any other answer is the write's own, as an
+ * older Locus gives it. Retries as `retryWrite` does, the whole write again.
+ */
+export function locusWrite(path: string, init: RequestInit = {}, fetcher: Fetcher = locusFetch): Promise<Response> {
+  return retryWrite(async () => {
+    const headers = new Headers(init.headers)
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
+    headers.set('Prefer', 'respond-async')
+    const res = await fetcher(path, { ...init, headers })
+    const id = await queuedWriteId(res.clone())
+    return id === null ? res : pollWrite(id, fetcher)
+  })
 }
 
 /**

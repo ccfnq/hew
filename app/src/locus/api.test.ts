@@ -21,8 +21,16 @@ import {
   UPLOAD_PART_BYTES,
   UnavailableError,
   WRITE_ATTEMPTS,
+  WRITE_POLL_FAST_MS,
+  WRITE_POLL_FAST_WINDOW_MS,
+  WRITE_POLL_SLOW_MS,
+  WRITE_POLL_WINDOW_MS,
   WRITE_RETRY_BACKOFF_MS,
+  WriteTimedOutError,
   locusFetch,
+  locusWrite,
+  pendingWriteCount,
+  pollWrite,
   retryWrite,
   uploadModel,
 } from './api'
@@ -501,5 +509,119 @@ describe('retryWrite', () => {
     const stale = vi.fn<() => Promise<string>>().mockRejectedValue(new StaleSaveError('stale', 'r2', null, null, null))
     await expect(retryWrite(stale)).rejects.toBeInstanceOf(StaleSaveError)
     expect(stale).toHaveBeenCalledOnce()
+  })
+})
+
+function queuedAnswer(): Response {
+  return new Response(JSON.stringify({ write: 'w1', state: 'queued' }), {
+    status: 202,
+    headers: { 'Content-Type': 'application/json', 'Preference-Applied': 'respond-async' },
+  })
+}
+const pendingAnswer = (): Response => json({ write: 'w1', state: 'queued' }, 200)
+
+describe('locusWrite', () => {
+  it('asks to be answered at once, polls writes/{id} to the outcome and returns it', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(pendingAnswer())
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = locusWrite('/files/f1', { method: 'PUT', body: '{}' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
+    const res = await pending
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ revision: 'r2' })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/locus/api/files/f1')
+    expect(new Headers(init.headers).get('Prefer')).toBe('respond-async')
+    expect(fetchMock.mock.calls.map(([u]) => u)).toEqual([
+      '/locus/api/files/f1',
+      '/locus/api/writes/w1',
+      '/locus/api/writes/w1',
+    ])
+    expect(pendingWriteCount()).toBe(0)
+  })
+
+  it('answers an older Locus exactly as it did, with no poll', async () => {
+    fetchMock.mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const res = await locusWrite('/files/f1', { method: 'PUT' })
+    expect(await res.json()).toEqual({ revision: 'r2' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('treats a 202 without Preference-Applied as the write own answer', async () => {
+    fetchMock.mockResolvedValueOnce(json({ write: 'w1', state: 'queued' }, 202))
+    const res = await locusWrite('/files/f1', { method: 'PUT' })
+    expect(res.status).toBe(202)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('throws the refusal a poll reports, as the synchronous call would have', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(json({ error: 'stale', message: 'moved on', revision: 'r5' }, 409))
+    const outcome = expect(locusWrite('/files/f1', { method: 'PUT' })).rejects.toBeInstanceOf(StaleSaveError)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS)
+    await outcome
+  })
+
+  it('sends the write again when the poll reports it refused as busy', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(json({ error: 'busy', message: 'busy' }, 409))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = locusWrite('/files/f1', { method: 'PUT' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS + WRITE_RETRY_BACKOFF_MS)
+    expect((await pending).status).toBe(200)
+  })
+
+  it('polls once a second for 10 s, then every 5 s', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async () => pendingAnswer())
+    const pending = pollWrite('w1')
+    pending.catch(() => {})
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_WINDOW_MS)
+    expect(fetchMock).toHaveBeenCalledTimes(WRITE_POLL_FAST_WINDOW_MS / WRITE_POLL_FAST_MS)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_SLOW_MS * 2)
+    expect(fetchMock).toHaveBeenCalledTimes(WRITE_POLL_FAST_WINDOW_MS / WRITE_POLL_FAST_MS + 2)
+    fetchMock.mockImplementation(async () => json({ revision: 'r2' }, 200))
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_SLOW_MS)
+    await pending
+  })
+
+  it('gives up after the window as unavailable, without sending the write again', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/writes/w1') ? pendingAnswer() : queuedAnswer()))
+    const outcome = expect(locusWrite('/files/f1', { method: 'PUT' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof UnavailableError && err instanceof WriteTimedOutError,
+    )
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_WINDOW_MS + WRITE_POLL_SLOW_MS)
+    await outcome
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/locus/api/files/f1')).toHaveLength(1)
+    expect(pendingWriteCount()).toBe(0)
+  })
+
+  it('keeps polling through a 502 on the poll and sends again after WRITE_ATTEMPTS in a row', async () => {
+    vi.useFakeTimers()
+    fetchMock
+      .mockResolvedValueOnce(queuedAnswer())
+      .mockResolvedValueOnce(new Response('', { status: 502 }))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = locusWrite('/files/f1', { method: 'PUT' })
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
+    expect((await pending).status).toBe(200)
+  })
+
+  it('counts a write being polled as pending', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValueOnce(pendingAnswer()).mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+    const pending = pollWrite('w1')
+    expect(pendingWriteCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 2)
+    await pending
+    expect(pendingWriteCount()).toBe(0)
   })
 })
