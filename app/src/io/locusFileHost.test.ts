@@ -479,6 +479,26 @@ describe('writes Locus queues', () => {
     await outcome
   })
 
+  it('a 401 on the poll signs in and polls again, never sending the save again', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'open').mockReturnValue(null) // the popup is blocked: the host asks the person
+    requestSignIn.mockResolvedValue(true)
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'up1' }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(queued())
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(json({ revision: 'r2' }, 200))
+
+    const saving = host.save(new Uint8Array([1]), ref)
+    await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 3)
+    const saved = await saving
+
+    expect(requestSignIn).toHaveBeenCalledOnce()
+    expect(urls().filter((u) => u === '/locus/api/files/n1')).toHaveLength(1)
+    expect(saved?.handle).toEqual({ ...handle, revision: 'r2' })
+  })
+
   it('Save As creates the file from the polled 201 answer', async () => {
     vi.useFakeTimers()
     pick.mockResolvedValueOnce({ folderId: 'f9', parentId: null, name: 'Shed.hew' })

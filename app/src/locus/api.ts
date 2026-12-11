@@ -299,17 +299,12 @@ export async function retryWrite<T>(send: () => Promise<T>): Promise<T> {
     try {
       return await send()
     } catch (err) {
-      const retryable =
-        !recorded.has(err as object) &&
-        (err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError)
+      const retryable = err instanceof UnavailableError || err instanceof BusyError || err instanceof RateLimitedError
       if (!retryable || attempt >= WRITE_ATTEMPTS) throw err
       await sleep(err instanceof RateLimitedError ? err.retryAfter * 1000 : WRITE_RETRY_BACKOFF_MS)
     }
   }
 }
-
-/** Errors that say how a write Locus had already recorded went. `retryWrite` never sends that write again. */
-const recorded = new WeakSet<object>()
 
 /** A queued write was still pending when `WRITE_POLL_WINDOW_MS` ran out. It is
  *  unavailable to the caller, but never sent again: Locus may still make it. */
@@ -318,7 +313,6 @@ export class WriteTimedOutError extends UnavailableError {
     // oxlint-disable-next-line lingui/no-unlocalized-strings -- log text; the caller words the toast
     super(504, 'Locus did not finish the write in time')
     this.name = 'WriteTimedOutError'
-    recorded.add(this)
   }
 }
 
@@ -401,7 +395,6 @@ export async function pollWrite(
           await sleep(err.retryAfter * 1000)
           waited += err.retryAfter * 1000
         } else if (!(err instanceof UnavailableError) || err.code !== null) {
-          if (typeof err === 'object' && err !== null) recorded.add(err)
           throw err
         }
       }
@@ -419,22 +412,31 @@ export async function pollWrite(
  * Sends a write asking Locus to answer at once (`Prefer: respond-async`) and
  * to say later how it went. A 202 that names the preference applied is polled
  * to its outcome (`pollWrite`); any other answer is the write's own, as an
- * older Locus gives it. Retries as `retryWrite` does, the whole write again.
+ * older Locus gives it. `retryWrite` resends only a refusal of the initial
+ * request; once Locus has queued the write it is never sent again. `run` wraps
+ * the send and the poll each (a caller's sign-in loop): a sign-in during the
+ * poll polls again, and a declined one returns what `run` returns instead.
  */
-export function locusWrite(
+export async function locusWrite<D = never>(
   path: string,
   init: RequestInit = {},
   fetcher: Fetcher = locusFetch,
-  options: { track?: boolean } = {},
-): Promise<Response> {
-  return retryWrite(async () => {
-    const headers = new Headers(init.headers)
-    // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
-    headers.set('Prefer', 'respond-async')
-    const res = await fetcher(path, { ...init, headers })
-    const id = await queuedWriteId(res.clone())
-    return id === null ? res : pollWrite(id, fetcher, options)
-  })
+  { track, run = (step) => step() }: { track?: boolean; run?: <T>(step: () => Promise<T>) => Promise<T | D> } = {},
+): Promise<Response | D> {
+  const sent = await run(() =>
+    retryWrite(async (): Promise<{ response: Response } | { write: string }> => {
+      const headers = new Headers(init.headers)
+      // oxlint-disable-next-line lingui/no-unlocalized-strings -- header name and value
+      headers.set('Prefer', 'respond-async')
+      const res = await fetcher(path, { ...init, headers })
+      const id = await queuedWriteId(res.clone())
+      return id === null ? { response: res } : { write: id }
+    }),
+  )
+  if (typeof sent !== 'object' || sent === null || !('write' in sent || 'response' in sent)) return sent as D
+  if ('response' in sent) return sent.response
+  const polled = await run(() => pollWrite(sent.write, fetcher, { track }))
+  return polled
 }
 
 /**

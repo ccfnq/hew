@@ -280,6 +280,23 @@ describe('LocusLibraryStore', () => {
       ])
     })
 
+    it('a 401 on the poll signs in and polls again, never sending the write again', async () => {
+      vi.useFakeTimers()
+      let polls = 0
+      const { store, calls } = harness({
+        'PUT /library/Chair.hew': () => queued(),
+        'GET /writes/w1': () => {
+          if (polls++ === 0) throw new SignInRequiredError()
+          return json({ file_name: 'Chair.hew', size: 5, mtime_ms: 1, revision: 'r7' })
+        },
+      })
+      const writing = store.write('Chair.hew', bytesOf('chair'))
+      await vi.advanceTimersByTimeAsync(WRITE_POLL_FAST_MS * 3)
+      await writing
+      expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
+      expect(polls).toBe(2)
+    })
+
     it('a stale item refusal through the poll is the same refusal', async () => {
       vi.useFakeTimers()
       const { store } = harness({

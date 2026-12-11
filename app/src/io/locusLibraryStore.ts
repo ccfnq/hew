@@ -277,16 +277,15 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       const id = await signedIn(() => upload(new Uint8Array(bytes), fileName.replace(/^.*\//, '')))
       let res: Response
       try {
-        res = await signedIn(() =>
-          locusWrite(
-            itemPath(fileName),
-            {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
-            },
-            fetchLocus,
-          ),
+        res = await locusWrite(
+          itemPath(fileName),
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(base === undefined ? { upload: id } : { upload: id, base_revision: base }),
+          },
+          fetchLocus,
+          { run: signedIn },
         )
       } catch (err) {
         throw refused(err)
@@ -300,9 +299,7 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
 
     remove: async (fileName) => {
       try {
-        await signedIn(() =>
-          locusWrite(itemPath(fileName), { method: 'DELETE' }, fetchLocus),
-        )
+        await locusWrite(itemPath(fileName), { method: 'DELETE' }, fetchLocus, { run: signedIn })
       } catch (err) {
         // An item already gone is removed.
         if (!(err instanceof LocusRequestError && err.status === 404)) throw refused(err)
@@ -329,17 +326,15 @@ export function makeLocusLibraryStore(deps: LocusLibraryDeps = {}): LibraryStore
       validateThumbKey(key)
       await cache.putThumbnail(key, png).catch(() => {})
       try {
-        await signedIn(() =>
-          locusWrite(
-            `/library/thumbnails/${key}`,
-            {
-              method: 'PUT',
-              headers: { 'Content-Type': 'image/png' },
-              body: new Uint8Array(png),
-            },
-            fetchLocus,
-            { track: false },
-          ),
+        await locusWrite(
+          `/library/thumbnails/${key}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'image/png' },
+            body: new Uint8Array(png),
+          },
+          fetchLocus,
+          { track: false, run: signedIn },
         )
       } catch (err) {
         throw refused(err)

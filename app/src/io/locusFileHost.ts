@@ -220,20 +220,16 @@ export class LocusFileHost implements FileHost {
 
   /** Writes `upload` over `handle`'s file from `baseRevision`; the handle at the revision written. */
   private async overwrite(handle: LocusHandle, upload: string, baseRevision: string): Promise<LocusHandle | null> {
-    const answer = await this.signedIn(() =>
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
-      this.write(`/files/${encodeURIComponent(handle.nodeId)}`, 'PUT', { upload, base_revision: baseRevision }),
-    )
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
+    const answer = await this.write(`/files/${encodeURIComponent(handle.nodeId)}`, 'PUT', { upload, base_revision: baseRevision })
     if (answer === DECLINED) return null
     return { ...handle, revision: revisionOf(answer) }
   }
 
   /** Creates the file `name` from `upload` in a folder level; its handle. */
   private async post(folderId: string, parentId: string | null, name: string, upload: string): Promise<LocusHandle | null> {
-    const answer = await this.signedIn(() =>
-      // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
-      this.write(`/folders/${encodeURIComponent(folderId)}/files`, 'POST', { upload, parent: parentId, name }),
-    )
+    // oxlint-disable-next-line lingui/no-unlocalized-strings -- HTTP method
+    const answer = await this.write(`/folders/${encodeURIComponent(folderId)}/files`, 'POST', { upload, parent: parentId, name })
     if (answer === DECLINED) return null
     const { id } = answer as { id?: unknown }
     if (typeof id !== 'string' || id === '') {
@@ -297,13 +293,16 @@ export class LocusFileHost implements FileHost {
     }
   }
 
-  /** Sends a save's write (`locusWrite`: retried, and polled when Locus queues it). Returns the JSON answer. */
+  /** Sends a save's write (`locusWrite`: resent only while Locus has not recorded it, and polled when Locus
+   *  queues it). A sign-in on the way runs the send or the poll again, never both. Returns the JSON answer. */
   private async write(path: string, method: 'PUT' | 'POST', body: Record<string, unknown>): Promise<unknown> {
-    const res = await locusWrite(path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const res = await locusWrite<typeof DECLINED>(
+      path,
+      { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      locusFetch,
+      { run: (step) => this.signedIn(step) },
+    )
+    if (res === DECLINED) return DECLINED
     return (await res.json()) as unknown
   }
 
