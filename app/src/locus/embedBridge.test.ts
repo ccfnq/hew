@@ -77,6 +77,20 @@ describe('startEmbedBridge', () => {
     })
   })
 
+  it('refuses a request about another model than the one open, running nothing', async () => {
+    const w = fakeWindow()
+    const d = deps({ current: () => ({ nodeId: 'n2', revision: 'r1', dirty: false }) })
+    startEmbedBridge(d, { win: w.win, origin: LOCUS })
+    await w.send({ source: 'locus', type: 'dispatch', id: 'a', nodeId: 'n1', frames: [{ method: 'hew.query.scene', params: {} }] })
+    await w.send({ source: 'locus', type: 'save', id: 's', nodeId: 'n1' })
+    expect(d.dispatch).not.toHaveBeenCalled()
+    expect(d.save).not.toHaveBeenCalled()
+    expect(w.posted.map((p) => p.message)).toEqual([
+      { source: 'hew', type: 'refused', id: 'a', error: { code: 'not_open', message: 'Another model is open.' } },
+      { source: 'hew', type: 'refused', id: 's', error: { code: 'not_open', message: 'Another model is open.' } },
+    ])
+  })
+
   it('answers a dispatch that throws as refused', async () => {
     const w = fakeWindow()
     startEmbedBridge(deps({ dispatch: () => { throw new Error('boom') } }), { win: w.win, origin: LOCUS })

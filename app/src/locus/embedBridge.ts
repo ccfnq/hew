@@ -8,9 +8,9 @@
  * Messages are accepted only from the parent window at the one origin the
  * build names (`VITE_HEW_EMBED_ORIGIN`), and answered only to it.
  *
- * In, from the page:
- * - `{source:'locus', type:'dispatch', id, frames:[{method, params}]}`
- * - `{source:'locus', type:'save', id}`
+ * In, from the page, each refused `not_open` when its `nodeId` is not the open file:
+ * - `{source:'locus', type:'dispatch', id, nodeId?, frames:[{method, params}]}`
+ * - `{source:'locus', type:'save', id, nodeId?}`
  *
  * Out, to the page:
  * - `{source:'hew', type:'reply', id, replies, nodeId, revision, dirty}`, where
@@ -53,24 +53,30 @@ const INERT: EmbedBridge = { opened: () => {}, dirty: () => {}, stop: () => {} }
 
 interface Frame { method: string; params?: unknown }
 
+/** `nodeId`: the Locus file the request is about; absent, any open document answers. */
 type Incoming =
-  | { source: 'locus'; type: 'dispatch'; id: string; frames: Frame[] }
-  | { source: 'locus'; type: 'save'; id: string }
+  | { source: 'locus'; type: 'dispatch'; id: string; nodeId?: string; frames: Frame[] }
+  | { source: 'locus'; type: 'save'; id: string; nodeId?: string }
 
 function incoming(data: unknown): Incoming | null {
   if (typeof data !== 'object' || data === null) return null
   const m = data as Record<string, unknown>
   if (m.source !== 'locus' || typeof m.id !== 'string') return null
-  if (m.type === 'save') return { source: 'locus', type: 'save', id: m.id }
+  const about = typeof m.nodeId === 'string' ? { nodeId: m.nodeId } : {}
+  if (m.type === 'save') return { source: 'locus', type: 'save', id: m.id, ...about }
   if (m.type === 'dispatch' && Array.isArray(m.frames)) {
     const frames = m.frames.filter(
       (f): f is Frame => typeof f === 'object' && f !== null && typeof (f as Frame).method === 'string',
     )
     if (frames.length !== m.frames.length) return null
-    return { source: 'locus', type: 'dispatch', id: m.id, frames }
+    return { source: 'locus', type: 'dispatch', id: m.id, ...about, frames }
   }
   return null
 }
+
+/** A request about a Locus file other than the one open, which Locus reads as `not_open`. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- live-API refusal text, English
+const NOT_OPEN = { code: 'not_open', message: 'Another model is open.' }
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -93,6 +99,10 @@ export function startEmbedBridge(deps: EmbedBridgeDeps, opts: { win: EmbedWindow
     if (event.origin !== origin || event.source !== (win.parent as unknown)) return
     const msg = incoming(event.data)
     if (msg === null) return
+    if (msg.nodeId !== undefined && msg.nodeId !== deps.current().nodeId) {
+      post({ type: 'refused', id: msg.id, error: NOT_OPEN })
+      return
+    }
     if (msg.type === 'dispatch') {
       try {
         const replies = runFrames(msg.frames)
