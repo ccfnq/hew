@@ -25,6 +25,11 @@ The fork keeps upstream's web shell and adds, behind the build flag
 - the shared Collins Library (`app/src/io/locusLibraryStore.ts`): the
   Library panel lists, reads and writes Locus's Library folder. A write
   someone else's overtook is refused, naming who saved it.
+- the embed bridge (`app/src/locus/embedBridge.ts`): framed by a Locus page
+  at `VITE_HEW_EMBED_ORIGIN`, the editor runs the Hew API envelopes that page
+  posts on the open document, on the person's own undo history, and saves
+  through its own Save when asked. It tells the page which Locus file is
+  open and whether it is unsaved.
 
 A build without the flag is upstream's web app.
 

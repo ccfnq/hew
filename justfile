@@ -14,7 +14,8 @@ build-locus tag="":
     set -euo pipefail
     tag="{{tag}}"
     [ -n "$tag" ] || tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-locus*')-locus"
-    VITE_HEW_LOCUS=1 HEW_WEB_SOURCES=off VITE_HEW_CATALOG_URL= pnpm --dir shells/web build
+    # The one origin allowed to frame the editor and send it commands (HEW_EMBED_ORIGIN overrides it for a local Locus).
+    VITE_HEW_LOCUS=1 VITE_HEW_EMBED_ORIGIN="${HEW_EMBED_ORIGIN:-https://locus.ccfnq.com.au}" HEW_WEB_SOURCES=off VITE_HEW_CATALOG_URL= pnpm --dir shells/web build
     mkdir -p dist
     # Same layout as upstream's release: web root, then deploy/ at the top level.
     tar -czf "dist/hew-web-$tag.tar.gz" -C shells/web/dist . -C ../ deploy

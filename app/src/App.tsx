@@ -163,6 +163,7 @@ import { LocusPickerDialog } from './locus/LocusPickerDialog'
 import { LocusNameDialog } from './locus/LocusNameDialog'
 import { pickerRequests } from './locus/pickerRequests'
 import { clearBootHash, parseBootEntry, type BootEntry } from './locus/bootEntry'
+import { frameDispatcher, startEmbedBridge, type EmbedBridge } from './locus/embedBridge'
 import { isLocusHandle } from './io/locusHandle'
 import { BusyError, ForbiddenError, LocusRequestError, RateLimitedError, StaleSaveError, UnavailableError } from './locus/api'
 import { StaleSaveDialog } from './panels/StaleSaveDialog'
@@ -4501,6 +4502,8 @@ export default function App() {
   /** Why the last `saveToRef` failed — the live API reports it to its client. */
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- live-API refusal text, English
   const lastSaveErrorRef = useRef('the document could not be saved')
+  /** The stale refusal of the last `saveToRef`, for the Locus embed bridge to name who saved. */
+  const lastStaleSaveRef = useRef<StaleSaveError | null>(null)
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- live-API refusal text, English
   const DOC_CHANGED_BEFORE_SAVE = 'the document changed before it could be saved'
   // The write landed, but the window has moved on: the caller must not take
@@ -4741,6 +4744,7 @@ export default function App() {
       } catch (err: unknown) {
         lastSaveErrorRef.current = friendlyErrorText(err)
         // A refusal from Locus leaves the document as it is, still unsaved.
+        lastStaleSaveRef.current = err instanceof StaleSaveError ? err : null
         if (err instanceof StaleSaveError) setRefusedSave({ kind: 'stale', error: err, ref })
         else if (err instanceof ForbiddenError) setRefusedSave({ kind: 'forbidden', message: err.message, ref })
         // The host has already retried these.
@@ -4757,6 +4761,53 @@ export default function App() {
     (): Promise<boolean> => saveToRef(docSession.currentRef),
     [docSession.currentRef, saveToRef],
   )
+
+  // Framed by a Locus page: its commands run on this document, and it hears
+  // which Locus file is open and whether it is unsaved (locus/embedBridge.ts).
+  const embedBridgeRef = useRef<EmbedBridge | null>(null)
+  useEffect(() => {
+    const live = liveBridgeDepsRef.current
+    if (import.meta.env.VITE_HEW_LOCUS !== '1' || live === null) return
+    const openFile = (): { nodeId: string | null; revision: string | null } => {
+      const handle = docSessionRef.current.currentRef?.handle
+      return isLocusHandle(handle) ? { nodeId: handle.nodeId, revision: handle.revision } : { nodeId: null, revision: null }
+    }
+    const bridge = startEmbedBridge(
+      {
+        dispatch: frameDispatcher(live),
+        current: () => ({ ...openFile(), dirty: docSessionRef.current.dirty }),
+        save: async () => {
+          lastStaleSaveRef.current = null
+          if (await saveDocumentRef.current()) {
+            const { nodeId, revision } = openFile()
+            if (nodeId !== null && revision !== null) return { nodeId, revision }
+          }
+          // Set by the save just awaited, which TypeScript's narrowing cannot see.
+          const stale = lastStaleSaveRef.current as StaleSaveError | null
+          return {
+            refused: stale !== null
+              ? { code: 'stale', message: stale.message, revision: stale.revision, saved_by: stale.savedBy }
+              : { code: 'save_failed', message: lastSaveErrorRef.current },
+          }
+        },
+      },
+      { win: window, origin: import.meta.env.VITE_HEW_EMBED_ORIGIN ?? '' },
+    )
+    embedBridgeRef.current = bridge
+    return () => {
+      bridge.stop()
+      embedBridgeRef.current = null
+    }
+  }, [])
+  const openHandle = docSession.currentRef?.handle
+  const openNodeId = isLocusHandle(openHandle) ? openHandle.nodeId : null
+  const openRevision = isLocusHandle(openHandle) ? openHandle.revision : null
+  useEffect(() => {
+    if (openNodeId !== null && openRevision !== null) embedBridgeRef.current?.opened(openNodeId, openRevision)
+  }, [openNodeId, openRevision])
+  useEffect(() => {
+    embedBridgeRef.current?.dirty(docSession.dirty)
+  }, [docSession.dirty])
 
   // Save As's in-app format choice (the native picker follows it). Resolves
   // with the chosen format, or null when the dialog is canceled.
