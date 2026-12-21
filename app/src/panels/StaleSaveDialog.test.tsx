@@ -7,7 +7,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const savedAt = '2026-12-02T03:15:00Z'
+// 2:15 pm today, on the reader's clock.
+const savedAt = new Date(new Date().setHours(14, 15, 0, 0)).toISOString()
 const stale = (openUrl: string | null = 'https://locus.test/3d/open/n1'): StaleSaveError =>
   new StaleSaveError('The file has moved on.', 'r5', savedAt, 'Chloe Collins', openUrl)
 
