@@ -787,7 +787,9 @@ the document, and the kernel brackets it. The host opens a **compound**
 around the forward before the plugin runs: every envelope the plugin
 issues while serving it commits as a child of that compound, and when
 the command ends the children become **one undo entry**, labeled with
-the command's declared label (or its name) and attributed to the
+the command's declared label (else the `label` of the first
+`hew.doc.transact` the plugin committed with one while serving it, else
+the command's name) and attributed to the
 provider plugin (origin `plugin:<id>`). A plugin command that calls
 another plugin's command nests: the inner compound lands as one child of
 the outer. A refusal, a timeout, or the user's Cancel **aborts** the
@@ -796,9 +798,11 @@ command began: model, both history stacks, the saved mark, and view
 state alike. While a compound is open nothing else commits: every other
 client's frame waits, in arrival order, until it ends (the desktop app
 queues it, §11.2), and the document-replacing commands (`hew.doc.open`,
-`new`, `revert`, `close`) are refused `-32000` `document_busy` from any
-connection that does reach the dispatcher, because an abort cannot undo
-them. docs/agents/PLUGINS.md "Compounds" is the plugin-side account.
+`new`, `revert`, `close`) and `hew.doc.save` are refused `-32000`
+`document_busy` from any connection that does reach the dispatcher: an
+abort cannot undo a replacement, and a save would write the compound's
+half-made changes. docs/agents/PLUGINS.md "Compounds" is the plugin-side
+account.
 
 ### 6.2 References between commands
 
@@ -869,11 +873,13 @@ breadcrumb and closed the way the person closes frames. `hew.view.enter`
 takes an `id` (an object, group, or instance in the world) or a `path` (an
 occurrence path of instances outermost first; the last element is the
 node to enter and may be a member object inside the last instance), opens
-group and component sessions level by level, falls back to the in-context
-entry for an instance a session cannot take (unevenly scaled, or placed in
-a group elsewhere; a mirrored instance opens a session like any other),
-and selects the target. `hew.view.exit` pops the innermost entry, a
-fallback entry or a session frame; `hew.view.exit_all`
+group and component sessions level by level, and falls back to the
+in-context entry for an instance a session cannot take (unevenly scaled, or
+placed in a group elsewhere; a mirrored instance opens a session like any
+other). A session entry makes the entered node the frame: its own id does
+not resolve while the session is open, so `hew.selection.get` answers `[]`.
+An in-context entry selects the target. `hew.view.exit` pops the innermost
+entry, a fallback entry or a session frame; `hew.view.exit_all`
 goes back to the top level. When the window takes the call each answers
 `{}`, and the outcome is the `context_changed` event, which carries the new
 `stack` and the `fallback` entries (`{kind: "object" | "instance", id}`,
@@ -967,6 +973,16 @@ command's declared label, else its name); one holding a plugin command
 beside anything else, or two plugin commands, is refused `-32000`
 `plugin_command_in_transaction` with the plugin command's index, before
 anything runs.
+
+**Pure reads.** A pure read is a command that changes nothing: not the
+document, the selection, the view, the Library, a grant or the
+connection. The registry marks each one by name. The read-only class
+does not imply it, and neither does a command that leaves the document
+alone: `hew.selection.set` and `hew.view.hide` are both, and each
+changes what the window shows. A plugin command is never a pure read.
+The app skips its after-edit refresh for a transaction whose commands
+are all pure reads. The mark is not part of the `hew.meta.capabilities`
+reply.
 
 ### 6.5 Coalescing and compare-and-swap
 
@@ -1296,7 +1312,13 @@ Semantics notes, normative:
   leaves no undo step. A headless host keeps the opened file as the
   source of the document's next `.skp` save; opening a `.hew` or
   `hew.doc.new` drops it. A file the reader cannot decode refuses
-  `load_failed`.
+  `load_failed`. A `.skp` that Hew reads only in part (cut short,
+  damaged inside, or holding records the reader skips), or one whose
+  content the document could not take, opens as a document with no file of
+  its own, so a save with no `path` never replaces the original with less:
+  the headless host refuses it `path_required`, and a live one to the app
+  answers as for a never-saved document, handing the `.hew` bytes back and
+  writing no file (§12.2). When nothing of such a file can be read it refuses `load_failed`.
 - `hew.doc.save` and `hew.doc.export` take an optional `compat` boolean with format `"skp"`: it writes revision 17 of the 2021-and-later container (without layer folders, hatch patterns, PBR materials, environments, snaps, procedures, page extras and the coordinate system) so older SketchUp versions can open it; by default the lowest revision (17 or 18) that holds the content is written. `compat` with any other target refuses `format_mismatch`. SketchUp 2021 to 2025 are supported: revision 17 is the one to hand them.
 - `hew.doc.save` takes an optional `format`: `"hew"`, `"skp"` (the 2026
   container, what current SketchUp saves), or a stream release by its
@@ -1595,9 +1617,41 @@ Semantics notes, normative:
 - Paint and Push/Pull know about blends. `hew.material.paint` paints a
   face's whole logical face by default (all facets of a fillet or a
   cylinder wall); `logical: false` paints the one facet. `hew.solid.push_pull`
-  on a face of a fillet or chamfer resizes it, and on a face next to one
-  restores it, moves the face and re-applies the blend, falling back to
-  the ordinary push/pull if that does not work. `hew.query.faces` reports
+  on a face of a fillet or chamfer resizes the blend: on an outside edge,
+  pulling the face outward shrinks it and pushing it inward grows it, and
+  along an inside corner it is the other way round. A pull that would
+  leave the blend smaller than 1 µm (1e-6 m, in the object's own units)
+  removes it and restores the sharp edge. A blend face is never pushed as
+  a plain face: when the resize fails, the blend's refusal is returned
+  (`radius_too_large`, for example) and nothing changes. On a face next
+  to a blend the command takes the blend off, moves the face and puts the
+  blend back; drawings on the face move with it, and one undo restores
+  all of it. A drawing on a blend face itself does not follow a resize
+  or a removal: it is left on the old plane, owned by no face. When the
+  blend cannot follow, the command continues on the ordinary route
+  (through-cut, sub-face extrude, plain push) and accepts its result;
+  the blend's faces are then ordinary geometry, and
+  `hew.solid.resize_blend` and `remove_blend` on them refuse
+  `blend_modified`. When the
+  ordinary route refuses too, nothing changes and its refusal is
+  returned (`would_vanish`, for example), unless the blend's own refusal
+  names what stood in the way, which is then returned in its place:
+  `radius_too_large`, `profile_too_wide`, `obstructed`,
+  `unsupported_vertex`, `blend_faces_flush`, `dependent_blend`,
+  `stop_out_of_range`, `profile_needs_convex_edge` or `edge_is_smooth`.
+  Any other blend refusal, `blend_modified`, `unknown_blend` and
+  `unsupported_edge` among them, is never returned this way. All
+  of this holds for a definition member reached through a path, and for
+  `hew.solid.extrude` of a plane region that is a whole blend face.
+  `distance` is in the object's own units, a definition's for its
+  members, with no instance scale applied. On a blend face or a face next
+  to a blend, a distance that is not finite or is smaller than the merge
+  tolerance refuses `distance_too_small`, after the checks on the object
+  and its component; on any other face the plain push decides, as it
+  always has. A locked, frozen or hidden object refuses as it does for a
+  plain push, and a push on a blend face or a face next to a blend, on an
+  object outside the open group session, refuses `explode_session_scope`.
+  `hew.query.faces` reports
   each face's `surface` as `{kind: "cylinder" | "sphere" | "torus" |
   "cone", …}` with that class's fields, and `blend: {id, kind, role}` on
   faces a blend made.
@@ -2989,19 +3043,25 @@ the socket; the person does that in the app.
 | `hew.plugin.list` | host, solitary | `{}` | `{plugins: [{id, name, version, source, enabled, state}], developer_mode, request_waiting}` | `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
 | `hew.plugin.dev` | host, solitary | `{path}`: the plugin's folder | `{status: "awaiting_user"}` | `developer_mode_off`, `confirmation_open`, `plugins_off`, `request_waiting`, `request_dismissed`, `dry_run_host_command`, `plugins_disabled`, `no_plugin_dir`, `io`, `host_capability_missing`; `-32602` for a missing or empty `path` |
 | `hew.plugin.activity` | host, solitary, reads only | `{id}` | `{entries: [{at, window, state, reason}]}`, newest first, at most 500 | `invalid_params` (no id, or not a plugin id), `not_installed`, `installed_unreadable`, `storage_unreadable`, `io`, `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
+| `hew.plugin.console` | host, solitary, reads only | `{id, limit?}`: `limit` 1 to 500, default 200 | `{lines: [{at, level, text}]}`, newest first | `invalid_params` (no id, not a plugin id, or a `limit` out of range), `not_installed`, `installed_unreadable`, `storage_unreadable`, `io`, `plugins_disabled`, `no_plugin_dir`, `dry_run_host_command`, `host_capability_missing` |
 | `hew.plugin.reload` | host, solitary | `{id}` | `{status: "reloading"}` | inside a rehearsal, `dry_run_host_command` before any of the rest; otherwise in order: `plugins_disabled`, `no_plugin_dir`, `invalid_params`, `plugins_off`, `developer_mode_off`, `not_installed` / `installed_unreadable`, `not_a_developer_folder`, `plugin_blocked`, `plugin_stopped`, `plugin_turned_off`, `reload_too_soon`; `host_capability_missing` |
 
 `hew.plugin.activity` lists the states windows reported for a plugin
 (`enabled`, `activating`, `activated`, `crashed`, `blocked`, `idle`,
 `unloaded`): `at` in milliseconds since the Unix epoch, `window` the
 reporting window's label, `reason` cleaned and at most 160 characters
-or `null`. `hew.plugin.reload` asks every window that runs plugins to
+or `null`. `hew.plugin.console` reads what a plugin wrote to its console,
+from the lines the desktop app keeps: `at` in milliseconds since the Unix
+epoch, `level` one of `log`, `info`, `warn`, `error`, `text` cleaned and
+at most 2,000 characters. Only the desktop app answers it; a web or
+headless host refuses `host_capability_missing`. `hew.plugin.reload` asks
+every window that runs plugins to
 reload a plugin loaded from a developer folder, as a change to its
 files does; it never starts a plugin that stopped (the person turns it
 off and on), one turned off (`plugin_turned_off`) or one waiting for a
 review, and comes at most once every two seconds per plugin. Neither installs, enables or grants anything.
 Inside a rehearsal (§6.6) every `hew.plugin.*` command is refused
-`dry_run_host_command`, the two that only read included.
+`dry_run_host_command`, the three that only read included.
 
 `source` is `file`, `dir`, `index`, `git` or `url`. `state` is
 `installed`, `needs_developer_mode` (a folder plugin while developer mode
@@ -3033,7 +3093,12 @@ The MCP server of `hew-cli` refuses every `hew.plugin.*` command but
 `hew.plugin.list` to an agent, directly and inside `hew.doc.transact`,
 in every build. That is a courtesy and not a boundary, because anything
 that can reach the socket can send the frames itself; the boundary is
-that neither command completes anything.
+that none of these commands completes anything that manages a plugin.
+`hew_capabilities`, and
+`hew.meta.capabilities` asked through `hew_query`, leave out every
+command the server refuses by name, so the listing and the refusals
+agree: a preview build lists `hew.plugin.list` and no other
+`hew.plugin.*` command.
 
 **`hew.permissions.request`** is a plugin's own question to the person
 (docs/agents/PLUGINS.md, "Optional permissions"). It is in the Plugins
@@ -3053,12 +3118,39 @@ In order: Shop Mode refuses; the params are checked; every name must be
 one of the plugin's optional permissions; one request per plugin waits
 at a time; for a minute after the person says no every request is
 `request_declined`; names already held are granted without asking; the
-person must have acted in the plugin's own window or panel in the last
-5 seconds (each act allows one request); then the person decides. A yes
+person must have just acted on the plugin, by a press in one of its
+windows in the last 5 seconds (each allows one request) or by the click
+that started the command it is running; then the person decides. A yes
 is applied to the running plugin (its connection's grant changes in
 place) before the answer. While the person decides, the clock of the
 plugin command the request was made in is stopped, for at most
 5 minutes, after which the request is `request_declined`.
+
+**A plugin's interface, files and clipboard commands** are answered by the
+app for the running plugin's own connection only. Every other caller (a
+socket client, the CLI, an agent), and any of them wrapped in
+`hew.doc.transact`, gets `host_capability_missing`; a production build
+answers `preview_only`. docs/agents/PLUGINS.md describes each under
+"Windows", "Files" and "Clipboard".
+
+| Command | Permission | Params | Result |
+|---|---|---|---|
+| `hew.ui.open` | none | `{window, params?}` | `{}` |
+| `hew.ui.close` | none | `{window}` | `{}` |
+| `hew.ui.window.set` | none | `{window, size?, position?, title?}` | `{}` |
+| `hew.ui.window.focus` | none | `{window}` | `{}` |
+| `hew.ui.toast` | none | `{text, kind?}` | `{}` |
+| `hew.ui.ask` | none | `{title, fields, buttons?}` | `{values}` or `{cancelled: true}` |
+| `hew.ui.open_url` | none | `{url}` | `{opened}`, false when the person canceled |
+| `hew.files.save_target` | `files` | `{suggested_name, formats}` | `{token, format_id}` or `{cancelled: true}` |
+| `hew.files.write` | `files` | `{token}`, the bytes beside the call | `{saved: true}` |
+| `hew.files.open` | `files` | `{formats, multiple?}` | `{files}`, the bytes beside the reply, or `{cancelled: true}` |
+| `hew.clipboard.read_text` | `clipboard` | `{}` | `{text}` |
+| `hew.clipboard.write_text` | `clipboard` | `{}`, the text beside the call | `{}` |
+
+All are solitary. The window commands answer `not_available_in_shop` in
+Shop Mode. `save_target`, `open`, `read_text` and `open_url` answer
+`no_user_activation` unless the person has just acted on the plugin.
 
 ## 8. Attribute dictionaries
 
@@ -3499,12 +3591,17 @@ into the response. A forward completes once.
 The app answers every forward `plugin_unavailable` until the plugin realm
 lands.
 
-**Read scope.** While a host serves a forwarded read-only command, it can
-put the calling plugin's connection in a read scope: inside one, any
-command that can change the document (a plugin's mutating command, a
-first-party mutation, a transaction holding one) answers `-32001`,
-message `this command is not available while serving a read-only
-command`, data `{refusal: "read_only_forward"}`.
+**Read scope.** While a plugin serves a forwarded read-only command and
+none of its mutating commands is being served, the app holds that plugin's
+connection in a read scope: inside one, any command that can change the
+document (a plugin's mutating command, a first-party mutation, a
+transaction holding one) answers `-32001`, message `this command is not
+available while serving a read-only command`, data `{refusal:
+"read_only_forward"}`. The scope covers the document model only: saving,
+exporting, and the selection and view commands pass it. It ends when the
+last read-only forward settles, by a reply, a timeout, a cancel or a
+crash, and is lifted for as long as one of the plugin's mutating commands
+runs, since that command's compound takes any write.
 
 ## 11. Transports
 
@@ -3578,7 +3675,15 @@ window it has touched, opened on first use by replaying its own `hello`
 into that window; the `document` member is stripped before the frame
 reaches the webview. A window that has not finished starting (a freshly
 created one) is waited for, up to a bound, before the request is refused
-`window_not_ready`.
+`window_not_ready`. That includes the window a new connection is bound
+to: the socket listens before any webview does, so the client's `hello`
+is held until that window can take it, and a window that does not within
+60 seconds (longer if it reports the `hello` queued) ends the connection
+with an internal fault. A client must allow at least that long for its
+`hello` reply, and must treat an internal fault or a closed socket during
+its startup calls as a failed connection. `hew-cli --launch` allows the
+app 30 seconds to appear and retries a failed `hello` only within them;
+it gives up on the launch 90 seconds after starting it.
 
 A crashed instance leaves its discovery file behind, so discovery is
 validate-then-use: a connector confirms the pid is alive, connects, and
@@ -3651,6 +3756,15 @@ the better failure mode — it works on a machine where no app is running
 or even installed — and it is what scripts and CI want. The flagship
 watch-it-build agent experience is not the default case; it is `--live`
 in the MCP configuration, chosen once, on purpose.
+
+Every subcommand treats a closed stdout as the reader having left, not
+as a failure, so `hew-cli run script.json | head -1` ends cleanly. A
+command that does one job (`run`, `dispatch`, `catalog`) stops printing
+and finishes the job: it runs the remaining frames, writes any file it
+was asked to save, and exits with the status it would have had, 0 on
+success and nonzero with the refusal on stderr otherwise. A command that
+streams until stopped (`mcp`, `events`) exits with status 0. Any other
+failure to write to stdout is reported on stderr with status 1.
 
 Subcommands:
 
@@ -3738,7 +3852,7 @@ at parity or a stated, reasoned difference:
 | `hew.doc.save` | writes the file, clears unsaved, binds the document to it | the same: the app saves through its own save path (title, recents, dirty mark), for a named `path` and for a document that already has a file |
 | `hew.doc.revert` | reloads the saved file; clears history and the unsaved mark; refuses `nothing_to_revert` with no file or no changes | the same: the window re-reads its file through its own open path, keeping camera and panels |
 | `hew.doc.save {copy}` | writes a copy; the document stays unbound and dirty | the same |
-| `hew.doc.save`, no path, never saved | refuses `path_required` | hands the bytes back (the app cannot ask where) |
+| `hew.doc.save`, no path, never saved (or a `.skp` opened only in part) | refuses `path_required` | hands the bytes back (the app cannot ask where) |
 | `hew.doc.export` | writes the file | `hew-cli` writes it from the bytes the app returns |
 | `hew.doc.import` | reads the file (and a COLLADA file's textures) | the same: `hew-cli` reads them and sends `bytes_base64`/`images`; the app merges additively, one undo entry, and records it for replay |
 | `hew.component.import_definition` | decodes the bytes it is sent | the same; the definition is reused by content hash on both hosts, and the app records the whole frame for replay |

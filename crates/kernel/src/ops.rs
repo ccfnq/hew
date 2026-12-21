@@ -1541,7 +1541,9 @@ impl Object {
             Option<crate::topo::SurfaceRef>,
         )> = Vec::new();
         // A wall facet's cylinder: axis = the sweep direction through the
-        // profile curve's center, radius = the curve's radius.
+        // profile curve's center, radius = the curve's radius. Each wall
+        // keeps it only where its own vertices lie on it (verify-or-drop,
+        // as the other cylinder stampers do).
         let wall_surface = |g: crate::sketch::CurveGeom| crate::topo::SurfaceRef::Cylinder {
             axis_point: g.center,
             axis: normal,
@@ -1628,7 +1630,10 @@ impl Object {
                 vec![a_near, b_near, b_far, a_far],
                 vec![],
                 wall_plane,
-                profile.outer_curve(k).map(wall_surface),
+                profile
+                    .outer_curve(k)
+                    .map(wall_surface)
+                    .filter(|s| cylinder_claim_holds(&wall_pts, &wall_plane, s)),
             ));
         }
 
@@ -1657,7 +1662,10 @@ impl Object {
                     vec![a_near, b_near, b_far, a_far],
                     vec![],
                     wall_plane,
-                    profile.hole_curve(i, k).map(wall_surface),
+                    profile
+                        .hole_curve(i, k)
+                        .map(wall_surface)
+                        .filter(|s| cylinder_claim_holds(&wall_pts, &wall_plane, s)),
                 ));
             }
         }
@@ -4211,7 +4219,9 @@ impl Object {
     /// axis, radial pie-slice walls) or when the face pivots as a whole (a
     /// prism wall whose two vertical edges stay parallel); a face that
     /// would genuinely bend refuses with
-    /// [`PushPullError::WallNeighborNonPlanar`]. Every reshaped face is
+    /// [`PushPullError::WallNeighborNonPlanar`], and so does a neighbor
+    /// claiming a surface of its own (a groove's cylinder) that the move
+    /// takes it off. Every reshaped face is
     /// re-fit and re-checked (simple boundary, holes strictly inside,
     /// orientation preserved) and the wall's surface references map to the
     /// new radius — never dropped, the wall is still exactly that cylinder.
@@ -4348,6 +4358,31 @@ impl Object {
             refit_face_plane(&mut obj, fid)?;
         }
         if bent {
+            return Err(PushPullError::WallNeighborNonPlanar);
+        }
+        // A reshaped neighbor that claims a surface of its own (a groove's
+        // cylinder cut into the wall) keeps its plane but not, in general,
+        // its claim: its vertices on the wall moved radially about a
+        // different axis. Refused as a bent neighbor, never dropped — a
+        // claim lost on some facets of a wall would split that wall.
+        let bent_off_claim = affected.iter().any(|&fid| {
+            let f = &obj.faces[fid];
+            f.surface.is_some_and(|claim| {
+                !claim.same_surface(&surface) && {
+                    let points: Vec<Point3> = std::iter::once(f.outer_loop)
+                        .chain(f.inner_loops.iter().copied())
+                        .flat_map(|l| obj.loop_positions(l))
+                        .collect();
+                    !crate::surface::validate_face_claim(
+                        &claim,
+                        &f.plane,
+                        &points,
+                        obj.planarity_tol,
+                    )
+                }
+            })
+        });
+        if bent_off_claim {
             return Err(PushPullError::WallNeighborNonPlanar);
         }
 
@@ -6465,8 +6500,10 @@ impl Object {
 
     /// [`Object::merge_faces`], with merges along several separate runs
     /// allowed (`multi_run`) or refused [`StickyError::SharedChainDisconnected`]
-    /// as they were before the re-trace existed — the boolean seam cleanup
-    /// keeps that answer, so its outputs do not change.
+    /// as they were before the re-trace existed. The boolean seam cleanup
+    /// merges with `!multi_run` until no such merge is left, so that
+    /// answer does not change, and only then closes what remains (a ring
+    /// of coplanar faces) with `multi_run`.
     fn merge_faces_impl(
         &mut self,
         edge: EdgeId,
@@ -6720,7 +6757,10 @@ impl Object {
     /// (boundary, same face on both sides, not coplanar within tolerance)
     /// are skipped, never forced — every dissolve goes
     /// through that validated primitive, so watertightness is preserved by
-    /// construction. Returns the number of edges dissolved.
+    /// construction. Two faces meeting along several separate runs (the
+    /// last two pieces of a ring, say, an annulus the boolean built in
+    /// pieces) merge into one face with a hole, but only once no pair
+    /// meeting along one run is left. Returns the number of edges dissolved.
     pub fn merge_coplanar_faces(&mut self, preserve: &[(Point3, Point3)]) -> usize {
         self.merge_coplanar_faces_impl(preserve, None)
     }
@@ -6762,6 +6802,14 @@ impl Object {
         within: Option<&[FaceId]>,
     ) -> usize {
         let mut dissolved = 0;
+        // Pairs meeting along several separate runs (the last two pieces of
+        // a ring of coplanar faces, closing it into one face with a hole)
+        // dissolve only once no pair meeting along one run is left, one
+        // per round: until then the cleanup's answer is the one it gave
+        // before such merges were possible, and a pair that a later
+        // single-run merge would have joined whole never encloses the
+        // face between its runs as a hole.
+        let mut several_runs = false;
         let mut set: slotmap::SecondaryMap<FaceId, ()> = slotmap::SecondaryMap::new();
         for &f in within.unwrap_or(&[]) {
             set.insert(f, ());
@@ -6815,12 +6863,30 @@ impl Object {
                 if preserved {
                     continue;
                 }
-                if self.merge_faces_impl(eid, false, &[]).is_ok() {
+                if several_runs {
+                    let (he, tw) = (
+                        self.half_edges[edge.half_edge],
+                        self.half_edges[edge.twin_half_edge.expect("mergeable edge")],
+                    );
+                    if self.shared_run_half_edges(he.loop_id, tw.loop_id).len() < 2 {
+                        continue;
+                    }
+                }
+                if self.merge_faces_impl(eid, several_runs, &[]).is_ok() {
                     dissolved += 1;
                     progress = true;
+                    // Back to single runs: the merge may have opened
+                    // ordinary seams, which go first as always.
+                    if several_runs {
+                        break;
+                    }
                 }
             }
-            if !progress {
+            if progress {
+                several_runs = false;
+            } else if !several_runs {
+                several_runs = true;
+            } else {
                 break;
             }
         }
@@ -8022,7 +8088,16 @@ impl Object {
                     let p = self.vertices[he.origin].position;
                     let q = self.vertices[self.half_edges[he.next].origin].position;
                     let edge = &self.edges[he.edge];
-                    let g = match edge.curve {
+                    // A stored circle lies in the plane of the face it was
+                    // drawn on (a cap, a boss's rim, a round's end wall);
+                    // seen from a face in another plane the edge is a chord
+                    // of no circle in the profile's plane, and only a rim
+                    // derived in this plane can stand for it.
+                    let stored = edge.curve.filter(|g| {
+                        f.plane.signed_distance(g.center).abs()
+                            <= self.planarity_tol.max(tol::PLANE_DIST)
+                    });
+                    let g = match stored {
                         Some(g) => g,
                         None if derive_rims => {
                             let twin = if edge.half_edge == h {
@@ -8102,6 +8177,12 @@ impl Object {
         let mut merged = BooleanTidy::default();
         match Object::boolean_reported(op, self, &tool, &Transform::IDENTITY, &mut merged) {
             Ok(mut result) => {
+                // A swept wall whose profile edge had no circle claim (a rim
+                // chord the face's own edges cut short, or one whose curve
+                // was lost) came out unclaimed; where it lies flush in a
+                // claimed cylinder facet it is part of that facet, so it
+                // takes the claim the merge below needs to join them.
+                result.adopt_flush_cylinder_claims(&tool, &self.faces[face].plane, distance);
                 // Dissolve coplanar seams the boolean introduced (a cut or
                 // grown wall flush with an existing wall must read as ONE
                 // face), but
@@ -8124,6 +8205,107 @@ impl Object {
             // not damaged geometry.
             Err(BooleanError::NothingRemoved) => Err(PushPullError::DistanceTooSmall),
             Err(_) => Err(PushPullError::NonManifoldResult),
+        }
+    }
+
+    /// [`Object::push_through_reported`]'s claim pass: an unclaimed face of
+    /// this push-through result that the swept `tool` made — it lies in the
+    /// plane of one of the tool's side walls and inside the slab the sweep of
+    /// `distance` from `base` covers — takes the cylinder claim of a neighbor
+    /// it shares an edge with, when the two lie in one plane facing the same
+    /// way and the claim holds on the face
+    /// ([`crate::surface::validate_face_claim`]). Only the claim changes,
+    /// and with it the soft mark on the face's joints with same-surface
+    /// neighbors; no vertex moves. Repeats until nothing changes, so a wall
+    /// split into several strips claims every one of them.
+    fn adopt_flush_cylinder_claims(&mut self, tool: &Object, base: &Plane, distance: f64) {
+        use crate::topo::SurfaceRef;
+        let sweep = base.normal();
+        let walls: Vec<Plane> = tool
+            .faces
+            .values()
+            .filter(|f| f.plane.normal().dot(sweep).abs() <= tol::NORMAL_DIRECTION)
+            .map(|f| f.plane)
+            .collect();
+        let (lo, hi) = (distance.min(0.0), distance.max(0.0));
+        let same_plane = |a: &Plane, b: &Plane| {
+            (a.normal() - b.normal()).length() < tol::NORMAL_DIRECTION
+                && (a.offset() - b.offset()).abs() <= tol::PLANE_DIST
+        };
+        let mut all_adopted: Vec<FaceId> = Vec::new();
+        loop {
+            let mut adopted: Vec<(FaceId, SurfaceRef)> = Vec::new();
+            for (fid, f) in &self.faces {
+                if f.surface.is_some() || !walls.iter().any(|w| same_plane(w, &f.plane)) {
+                    continue;
+                }
+                let points: Vec<Point3> = std::iter::once(f.outer_loop)
+                    .chain(f.inner_loops.iter().copied())
+                    .flat_map(|l| self.loop_positions(l))
+                    .collect();
+                if !points.iter().all(|&p| {
+                    let s = base.signed_distance(p);
+                    s >= lo - tol::PLANE_DIST && s <= hi + tol::PLANE_DIST
+                }) {
+                    continue;
+                }
+                let claim = self
+                    .loop_half_edges(f.outer_loop)
+                    .filter_map(|h| self.half_edges[h].twin)
+                    .map(|t| self.loops[self.half_edges[t].loop_id].face)
+                    .filter(|&n| n != fid)
+                    .find_map(|n| {
+                        let nf = &self.faces[n];
+                        let claim = nf.surface?;
+                        (matches!(claim, SurfaceRef::Cylinder { .. })
+                            && same_plane(&nf.plane, &f.plane)
+                            && crate::surface::validate_face_claim(
+                                &claim,
+                                &f.plane,
+                                &points,
+                                self.planarity_tol,
+                            ))
+                        .then_some(claim)
+                    });
+                if let Some(claim) = claim {
+                    adopted.push((fid, claim));
+                }
+            }
+            if adopted.is_empty() {
+                break;
+            }
+            for &(fid, claim) in &adopted {
+                self.faces[fid].surface = Some(claim);
+            }
+            all_adopted.extend(adopted.into_iter().map(|(fid, _)| fid));
+        }
+        // The boolean's rederivation marked an edge soft where both faces
+        // claim one surface (R1), before these faces had their claim: mark
+        // the joints of the adopted faces the same way, so a facet joint
+        // reads as one soft seam and its pieces can rejoin.
+        for fid in all_adopted {
+            let Some(claim) = self.faces[fid].surface else {
+                continue;
+            };
+            let hes: Vec<HalfEdgeId> = std::iter::once(self.faces[fid].outer_loop)
+                .chain(self.faces[fid].inner_loops.iter().copied())
+                .flat_map(|l| self.loop_half_edges(l).collect::<Vec<_>>())
+                .collect();
+            for h in hes {
+                let Some(t) = self.half_edges[h].twin else {
+                    continue;
+                };
+                let other = self.loops[self.half_edges[t].loop_id].face;
+                let eid = self.half_edges[h].edge;
+                if other != fid
+                    && !self.edges[eid].crease
+                    && self.faces[other]
+                        .surface
+                        .is_some_and(|s| s.same_surface(&claim))
+                {
+                    self.edges[eid].soft = true;
+                }
+            }
         }
     }
 }
@@ -8882,6 +9064,13 @@ fn push_pull_build_walls(
     // transverse neighbors at its pure corner follow the raised copy (they
     // stretch, exactly as at an unshared transverse corner), while the faces
     // on the hole's side keep the original.
+    //
+    // A shared vertex that is a wall corner in two of those loops (a hole
+    // touching the outer loop where an outer edge beside it bounds a
+    // coplanar or slanted neighbor, or two touching holes) would get one
+    // vertical per loop: two edges between the vertex and its raised copy,
+    // one straight segment held by four faces. No manifold object holds
+    // that, so the sweep is refused before anything is built.
     let mut raise_at: std::collections::BTreeSet<VertexId> = std::collections::BTreeSet::new();
     let mut plain_at: std::collections::BTreeSet<VertexId> = std::collections::BTreeSet::new();
     for walk in &walks {
@@ -8890,7 +9079,9 @@ fn push_pull_build_walls(
             let h = walk.hes[k];
             let h_prev = walk.hes[(k + n - 1) % n];
             if is_wall_edge(&h) || is_wall_edge(&h_prev) {
-                raise_at.insert(walk.verts[k]);
+                if !raise_at.insert(walk.verts[k]) {
+                    return Err(PushPullError::NonManifoldResult);
+                }
             } else {
                 plain_at.insert(walk.verts[k]);
             }
@@ -13197,6 +13388,57 @@ mod tests {
         assert_eq!(box_obj.watertight(), WatertightState::Watertight);
     }
 
+    /// A wall `from_extrusion` sweeps from an edge attributed to a circle
+    /// keeps the cylinder only where its own vertices lie on it: a 24-gon
+    /// of radius 0.2 on the ground attributed to its own circle stamps
+    /// every wall, and attributed to a circle whose center stands 0.1 off
+    /// the plane (each vertex still at that circle's radius) stamps none,
+    /// as an outer boundary and as a hole.
+    #[test]
+    fn extrusion_walls_keep_only_a_cylinder_their_vertices_lie_on() {
+        let n = 24;
+        let ring: Vec<Point3> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                Point3::new(0.2 * trig::cos(a), 0.2 * trig::sin(a), 0.0)
+            })
+            .collect();
+        let plane = crate::math::Plane::from_polygon(&ring).unwrap();
+        let walls = |g: crate::sketch::CurveGeom| {
+            let mut profile = Profile::new(plane, ring.clone(), vec![]).unwrap();
+            profile.set_curve_attribution(vec![Some(g); n], Vec::new());
+            let obj = Object::from_extrusion(&profile, 0.5).unwrap();
+            obj.faces().values().filter(|f| f.surface.is_some()).count()
+        };
+        let own = crate::sketch::CurveGeom {
+            center: Point3::new(0.0, 0.0, 0.0),
+            radius: 0.2,
+        };
+        assert_eq!(walls(own), n);
+        let off = crate::sketch::CurveGeom {
+            center: Point3::new(0.0, 0.0, 0.1),
+            radius: (0.2f64 * 0.2 + 0.1 * 0.1).sqrt(),
+        };
+        assert_eq!(walls(off), 0);
+        // The same circle as a hole in a square (a tunnel): its walls keep
+        // the claim on the same terms.
+        let outer = vec![
+            Point3::new(-0.5, -0.5, 0.0),
+            Point3::new(0.5, -0.5, 0.0),
+            Point3::new(0.5, 0.5, 0.0),
+            Point3::new(-0.5, 0.5, 0.0),
+        ];
+        let hole: Vec<Point3> = ring.iter().rev().copied().collect();
+        let tunnel = |g: crate::sketch::CurveGeom| {
+            let mut profile = Profile::new(plane, outer.clone(), vec![hole.clone()]).unwrap();
+            profile.set_curve_attribution(vec![None; 4], vec![vec![Some(g); n]]);
+            let obj = Object::from_extrusion(&profile, 0.5).unwrap();
+            obj.faces().values().filter(|f| f.surface.is_some()).count()
+        };
+        assert_eq!(tunnel(own), n);
+        assert_eq!(tunnel(off), 0);
+    }
+
     /// rect_profile mirror of the test helper in `tests/op_specs.rs`.
     fn rect_profile(width: f64, height: f64) -> Profile {
         let plane = crate::math::Plane::from_polygon(&[
@@ -13360,6 +13602,91 @@ mod tests {
             );
             // Strong guarantee: the cube is untouched and still valid.
             cube.validate().unwrap();
+        }
+    }
+
+    /// A 2 × 3 × 1 box whose top is two coplanar faces split along y = 0,
+    /// the back one `T` (y in 0..2) holding a triangular hole, filled by a
+    /// disc face, that touches `T`'s outer loop at (1, 0, 1) on the split.
+    /// At that vertex both of `T`'s loops turn between wall edges (the
+    /// split beside the coplanar front strip, the hole beside the disc).
+    fn box_with_a_hole_touching_a_coplanar_split() -> (Object, FaceId) {
+        let p = [
+            (0.0, -1.0, 0.0), // 0 b0
+            (2.0, -1.0, 0.0), // 1 b1
+            (2.0, 2.0, 0.0),  // 2 b2
+            (0.0, 2.0, 0.0),  // 3 b3
+            (0.0, -1.0, 1.0), // 4 t0
+            (2.0, -1.0, 1.0), // 5 t1
+            (2.0, 2.0, 1.0),  // 6 t2
+            (0.0, 2.0, 1.0),  // 7 t3
+            (0.0, 0.0, 1.0),  // 8 m0
+            (2.0, 0.0, 1.0),  // 9 m1
+            (1.0, 0.0, 1.0),  // 10 v, the touch
+            (1.5, 1.0, 1.0),  // 11 p
+            (0.5, 1.0, 1.0),  // 12 q
+        ]
+        .map(|(x, y, z)| Point3::new(x, y, z));
+        let faces = vec![
+            vec![0, 3, 2, 1],     // bottom
+            vec![0, 1, 5, 4],     // front
+            vec![1, 2, 6, 9, 5],  // right
+            vec![2, 3, 7, 6],     // back
+            vec![3, 0, 4, 8, 7],  // left
+            vec![4, 5, 9, 10, 8], // front strip of the top
+            vec![8, 10, 9, 6, 7], // T
+            vec![10, 11, 12],     // the disc
+        ];
+        let mut holes = vec![Vec::new(); faces.len()];
+        holes[6] = vec![vec![10, 12, 11]];
+        let obj = Object::from_polygons_with_holes(&p, &faces, &holes).expect("the box");
+        obj.validate().expect("valid");
+        let t = obj
+            .faces
+            .iter()
+            .find(|(_, f)| f.inner_loops.len() == 1)
+            .map(|(id, _)| id)
+            .expect("T");
+        (obj, t)
+    }
+
+    /// Pushing `T` would raise one vertical at the touch vertex per loop:
+    /// two edges between the vertex and its raised copy. The wall builder
+    /// refuses it typed in its first pass, before it builds anything (the
+    /// sweep's contact guard, which runs only on what the builder built,
+    /// happens to catch this shape too but misses others by a rounding
+    /// margin), and `push_pull` leaves the object bit for bit as it was.
+    #[test]
+    fn push_pull_refuses_two_walled_loops_at_one_shared_vertex() {
+        for d in [0.25, -0.25] {
+            let (mut obj, t) = box_with_a_hole_touching_a_coplanar_split();
+            let before = format!("{obj:?}");
+
+            let loops: Vec<LoopId> = std::iter::once(obj.faces[t].outer_loop)
+                .chain(obj.faces[t].inner_loops.iter().copied())
+                .collect();
+            let kinds = obj.boundary_edge_kinds(t, &loops).expect("kinds");
+            let mut neighbors: Vec<FaceId> = Vec::new();
+            for &l in &loops {
+                for h in obj.loop_half_edges(l) {
+                    let nf =
+                        obj.loops[obj.half_edges[obj.half_edges[h].twin.unwrap()].loop_id].face;
+                    if nf != t && !neighbors.contains(&nf) {
+                        neighbors.push(nf);
+                    }
+                }
+            }
+            let sweep = obj.faces[t].plane.normal() * d;
+            let mut scratch = obj.clone();
+            assert_eq!(
+                push_pull_build_walls(&mut scratch, t, &loops, &kinds, &neighbors, sweep),
+                Err(PushPullError::NonManifoldResult),
+                "push by {d}: the wall builder refuses"
+            );
+            assert_eq!(format!("{scratch:?}"), before, "push by {d}: nothing built");
+
+            assert_eq!(obj.push_pull(t, d), Err(PushPullError::NonManifoldResult));
+            assert_eq!(format!("{obj:?}"), before, "push by {d}: untouched");
         }
     }
 

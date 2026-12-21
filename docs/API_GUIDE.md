@@ -30,6 +30,7 @@ scripts and MCP configuration below reference the full path:
 | macOS, Homebrew (`brew install --cask hew3d/tap/hew`) | In the same app bundle, and linked onto `PATH` as `hew-cli` |
 | Windows | Next to `hew.exe` in the install directory — by default a per-user install at `%LOCALAPPDATA%\Hew\hew-cli.exe` |
 | Linux, `.deb`/`.rpm` install | On `PATH` as `hew-cli` |
+| Linux, Flatpak | Inside the sandbox, not on your `PATH`: run it as `flatpak run --command=hew-cli com.hew3d.Hew`, followed by its arguments. It sees the files under your home folder |
 | Linux, AppImage | Bundled inside the image but not runnable without extracting it first (`./Hew.AppImage --appimage-extract`, then `squashfs-root/usr/bin/hew-cli`) — install the `.deb`/`.rpm` instead if you want `hew-cli` for scripting or MCP |
 
 You can also build it from source. You need the Rust toolchain and
@@ -1014,7 +1015,7 @@ agent never sees a tool it cannot call:
 | `hew_snapshot` | Render to PNG, so the agent sees what it built. |
 | `hew_print_pdf` | Print the document to a PDF at an exact scale, tiled and titled like File ▸ Print…. |
 | `hew_line_drawing` | A hidden-line SVG, or raw 2D segments, for a camera, a standard view, or a Scene. |
-| `hew_capabilities` | Every command's schema and refusal inventory, at run time. |
+| `hew_capabilities` | The schema and refusal inventory of every command these tools accept, at run time. |
 
 The handshake and the working document are handled for you — a
 `hew_transact` call works as the first thing an agent does.

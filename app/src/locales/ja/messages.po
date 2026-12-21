@@ -133,6 +133,10 @@ msgstr ""
 msgid "“{name}” was not updated."
 msgstr ""
 
+#: src/tools/typedEntry.ts
+msgid "“{value}” needs a size greater than zero, so nothing was changed."
+msgstr ""
+
 #. placeholder {0}: l.changed
 #: src/library/sourceModel.ts
 msgid "{0, plural, one {# changed item} other {# changed items}}"
@@ -1406,12 +1410,20 @@ msgstr ""
 msgid "A connected tool undid history in the middle of its own batch, so the whole batch was discarded and the model was left unchanged."
 msgstr ""
 
+#: src/tools/ScaleTool.ts
+msgid "A corner grip scales all three axes by one value: type one value, without a comma."
+msgstr ""
+
 #: src/kernelErrorCopy/blend.ts
 msgid "A cove needs an outside edge."
 msgstr ""
 
 #: src/kernelErrors.ts
 msgid "A dimension or label can't carry attributes. Put them on the object it measures instead."
+msgstr ""
+
+#: src/tools/ScaleTool.ts
+msgid "A face grip scales one axis: type one value, without a comma."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -1700,6 +1712,10 @@ msgstr ""
 msgid "Advanced"
 msgstr ""
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "After that move, the fillet here would cut into other geometry. Try a shorter distance."
+msgstr ""
+
 #: src/viewport/InferenceTooltip.tsx
 msgid "Aligned"
 msgstr ""
@@ -1762,6 +1778,10 @@ msgstr ""
 
 #: src/panels/unfinishedUploadText.ts
 msgid "An earlier upload from your network hasn’t finished. Try again in a few minutes."
+msgstr ""
+
+#: src/tools/ScaleTool.ts
+msgid "An edge grip scales two axes: type two values, separated by a comma."
 msgstr ""
 
 #: src/library/sourceMessages.ts
@@ -3141,6 +3161,10 @@ msgstr ""
 msgid "Could not reach the share server — check your internet connection and try again."
 msgstr ""
 
+#: src/tools/ScaleTool.ts
+msgid "Could not read one of those values. Type a factor such as 2, or a length such as 24cm."
+msgstr ""
+
 #: src/tools/PositionTextureTool.ts
 msgid "Could not read that length"
 msgstr ""
@@ -3270,6 +3294,10 @@ msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
 msgid "Couldn’t reach the report service. Check your internet connection and try again."
+msgstr ""
+
+#: src/tools/typedEntry.ts
+msgid "Couldn’t read “{value}”, so nothing was changed."
 msgstr ""
 
 #: src/App.tsx
@@ -5271,6 +5299,14 @@ msgstr ""
 msgid "Hew couldn't open that for editing."
 msgstr ""
 
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew couldn’t read all of this file, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
+msgstr ""
+
+#: src/App.tsx
+msgid "Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "Hew couldn't work out a clean result where these two objects meet. Move one of them a little and try again. If it keeps happening, please send a bug report with Help ▸ Report Bug."
 msgstr ""
@@ -5315,6 +5351,10 @@ msgstr ""
 
 #: src/panels/ReportBugDialog.tsx
 msgid "Hew keeps a private key for this report on this computer and checks for a reply when it starts. No account, no email. You can stop any time under Help ▸ Sent Reports."
+msgstr ""
+
+#: src/App.tsx
+msgid "Hew kept the autosaved copy and will offer it again the next time you open Hew."
 msgstr ""
 
 #: src/kernelErrors.ts
@@ -5369,6 +5409,14 @@ msgstr ""
 
 #: src/panels/MakeSolidSketches.tsx
 msgid "Hew will turn the closed shapes you selected into solids."
+msgstr ""
+
+#: src/panels/ImportReportDialog.tsx
+msgid "Hew won’t save over the original file. Save will ask where to put this document."
+msgstr ""
+
+#: src/App.tsx
+msgid "hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here."
 msgstr ""
 
 #: src/panels/SentReportsDialog.tsx
@@ -5618,6 +5666,14 @@ msgstr ""
 msgid "idle"
 msgstr ""
 
+#: src/App.tsx
+msgid "If hew-cli isn't there, see {guide}"
+msgstr ""
+
+#: src/App.tsx
+msgid "If the terminal can't find hew-cli, as with the Flatpak and AppImage versions of Hew, see {guide}"
+msgstr ""
+
 #: src/viewport/gpuCapability.ts
 msgid "If this is a company-managed computer, ask IT to enable the EnableUnsafeSwiftShader policy for your browser. On your own computer, you can launch the browser with the --enable-unsafe-swiftshader flag."
 msgstr ""
@@ -5696,6 +5752,14 @@ msgstr ""
 msgid "in"
 msgstr ""
 
+#: src/App.tsx
+msgid "In a terminal, go to the folder that holds the file and run the command below."
+msgstr ""
+
+#: src/App.tsx
+msgid "In Command Prompt, go to the folder that holds the file and run the command below."
+msgstr ""
+
 #: src/health/healthCopy.ts
 msgid "In front"
 msgstr ""
@@ -5715,6 +5779,10 @@ msgstr ""
 
 #: src/settings/AdvancedPane.tsx
 msgid "In the browser, Hew talks to the server it was loaded from — there is nothing to configure here. The desktop app can be pointed at a self-hosted server under Settings ▸ Advanced."
+msgstr ""
+
+#: src/kernelErrors.ts
+msgid "In this component, Hew can't yet take these lines out of their plane without losing the drawing's tags. You can still move whole shapes, or work within the plane."
 msgstr ""
 
 #: src/panels/library/LibraryDetailPane.tsx
@@ -8732,6 +8800,10 @@ msgstr ""
 msgid "Push/Pull"
 msgstr ""
 
+#: src/tools/pushPullBlendErrors.ts
+msgid "Push/Pull can't resize this fillet shape. Change it with the Fillet tool."
+msgstr ""
+
 #: src/kernelErrors.ts
 msgid "Push/Pull here needs a shape drawn on the face. Draw a closed outline on the face first."
 msgstr ""
@@ -11075,8 +11147,16 @@ msgstr ""
 msgid "texture"
 msgstr ""
 
+#: src/panels/MaterialPalette.tsx
+msgid "Texture height"
+msgstr ""
+
 #: src/log/reportImports.ts
 msgid "Texture image"
+msgstr ""
+
+#: src/panels/MaterialPalette.tsx
+msgid "Texture width"
 msgstr ""
 
 #: src/kernelErrorCopy/shapeCommon.ts
@@ -11455,6 +11535,10 @@ msgstr ""
 msgid "The closed shape joined the solid it was drawn on."
 msgstr ""
 
+#: src/App.tsx
+msgid "The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see {guide}"
+msgstr ""
+
 #: src/io/docFormat.ts
 msgid "The current SketchUp file format."
 msgstr ""
@@ -11489,6 +11573,14 @@ msgstr ""
 
 #: src/io/webFileHost.ts
 msgid "The file name must end in {ext}."
+msgstr ""
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here can't be rebuilt after that move."
+msgstr ""
+
+#: src/tools/pushPullBlendErrors.ts
+msgid "The fillet here doesn't fit after that move. Try a shorter distance."
 msgstr ""
 
 #: src/kernelErrorCopy/blend.ts
@@ -12098,10 +12190,6 @@ msgstr ""
 msgid "This file isn't a Hew document. Pick a .hew file saved by Hew."
 msgstr ""
 
-#: src/panels/ImportReportDialog.tsx
-msgid "This file looks incomplete or damaged, so parts of the model may be missing. If it was downloaded or copied, a fresh copy may open whole."
-msgstr ""
-
 #: src/kernelErrors.ts
 msgid "This file needs a newer version of Hew than this one. Update Hew and try again."
 msgstr ""
@@ -12112,6 +12200,14 @@ msgstr "このファイルを開くには Hew {needs} 以降が必要です。He
 
 #: src/kernelErrors.ts
 msgid "This file's geometry data is damaged and can't be opened."
+msgstr ""
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in a terminal, go to the folder that holds it and run the command below."
+msgstr ""
+
+#: src/App.tsx
+msgid "This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below."
 msgstr ""
 
 #: src/kernelErrorCopy/blend.ts

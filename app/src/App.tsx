@@ -1,5 +1,5 @@
 import { noteDroppedFor } from './library/openPathInLibrary'
-import { Fragment, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, Suspense, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
 import { useSelectionViews } from './useSelectionViews'
 import { useClearSelectionOnDrawTool } from './useClearSelectionOnDrawTool'
 import { i18n } from '@lingui/core'
@@ -34,11 +34,12 @@ import { MenuBar } from './panels/MenuBar'
 import { CAMERA_HANDOFF_TOOL_NAMES } from './panels/cameraHandoffTools'
 import { TitleBar } from './TitleBar'
 import { isCoarsePointer, isLinux, isMac, isWindows } from './platform'
-import { forwardToTextField, isTextFieldFocused, pasteTextIntoFocusedField } from './clipboard/textFieldPaste'
+import { forwardToTextField, isOutlinerFilterFocused, isTextFieldFocused, pasteTextIntoFocusedField } from './clipboard/textFieldPaste'
 import { nextPaint } from './paint'
 import { BUSY_REFUSED } from './busyCard'
 import { beginOpenAttempt, clearOpenAttempt, forgetSettledFailure, noteHandedBackOpen, openAttemptFailed } from './log/failedOpen'
 import { getPanicCapture, recordKernelStop } from './log/panicCapture'
+import { hewCliConvertCommand } from './io/hewCliConvert'
 import { kernelMemoryBytes } from './wasm/kernelMemory'
 import { formatBytes } from './log/reportBundle'
 
@@ -99,6 +100,7 @@ import {
 } from './api/liveBridge'
 import { uiContextJson, uiIsolationJson, uiSelectionJson } from './api/viewMirror'
 import { pumpEvents } from './api/eventPump'
+import { createSelectionWriter } from './selectionWriter'
 import { install as installConsoleCapture, restore as restoreConsoleCapture } from './log/consoleCapture'
 import { MATERIAL_SENTINEL } from './tools/PaintTool'
 import { EDIT_CONTEXT_HINT_CODE } from './tools/faceDraw'
@@ -143,6 +145,7 @@ import {
   NON_UNDOABLE_REASON,
   afterSave, applyWriteThroughSave,
   afterOpen,
+  afterPartialOpen,
   canRevertToSaved,
   afterImport,
   afterRecovery,
@@ -219,7 +222,7 @@ import type { LibraryCategory, LibraryItem, LibraryItemMeta } from './library/ty
 import type { LibraryPlacement } from './tools/LibraryPlaceTool'
 import { parseInsertResult } from './tools/LibraryPlaceTool'
 import { childPopupOpen } from './settingsEscape'
-import { alreadyHereToast, clipboardDrawing, copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs } from './clipboard/drawingClipboard'
+import { alreadyHereToast, copiedToast, cutTargets, isCopyableDrawing, nothingToCopyToast, pastedDrawingRefs, withClipboardDrawing, type ClipboardDrawing } from './clipboard/drawingClipboard'
 import { readImageInfo, pictureName, isPictureFileName } from './tools/imageInfo'
 import {
   getClipboard,
@@ -229,7 +232,7 @@ import {
   repointLinkSource,
   type LinkSource,
 } from './clipboard/modelClipboard'
-import { resolveLinkSource, pasteLinked, planPaste } from './clipboard/linkedPaste'
+import { resolveLinkSource, pasteLinked, planPaste, independentPasteOrigin } from './clipboard/linkedPaste'
 import { getCopiesLinked, subscribeCopiesLinked } from './settings/editing'
 import { routeBooleanMany } from './viewport/placementBoolean'
 import { CutScopeStrip } from './panels/CutScopeStrip'
@@ -244,7 +247,7 @@ import { getMeasurementsPosition, subscribeMeasurementsPosition, getShowPartAxes
 import { useViewSetting } from './settings/useViewSetting'
 import { getSceneTransitions, setSceneTransitions, subscribe as subscribeSceneTransitions } from './settings/sceneTransitions'
 import { useScenesController } from './scenes/useScenesController'
-import { parseCameraJson, parseSectionJson, parseViewStyleJson, type ViewStyleJson } from './scenes/scenesModel'
+import { parseCameraJson, parseSectionJson, parseViewStyleJson, type SectionPlaneJson, type ViewStyleJson } from './scenes/scenesModel'
 import type { SceneSource } from './print/printJob'
 import * as diagnosticLog from './log/diagnosticLog'
 import * as inputRecorder from './recording/inputRecorder'
@@ -272,13 +275,18 @@ import { UpdateReadyBar } from './updater/UpdateReadyBar'
 import { getFollowHost, totalUnread } from './io/followHost'
 import { startWebLaunchCheck } from './io/webFollowHost'
 import { actionAllowed, behaviorEnabled, loaderEnabled, previewBuild } from './preview'
-import { loadPluginHost } from './preview/loaderRoots'
+import { loadNativeMenuPush, loadPluginHost, PluginWindowLayer, type PluginToastLook, type PluginUi, type PluginWindows, type SurfaceEdit, type WhenAppState } from './preview/loaderRoots'
+import { extraItemFrom, extraMenuFrom } from './panels/extraItems'
+import { getResolvedTheme, subscribeResolved as subscribeResolvedTheme } from './settings/theme'
 import { PREVIEW_TAG } from './preview/copy'
 import { TOOLS, isToolAction, toolLabel, usableTool, type ToolName } from './tools/toolRegistry'
 
 /** Autosave tick interval (ms). Exported as a test seam (App.autosave.test.tsx
  *  drives fake timers by this exact value rather than hardcoding it). */
 export const AUTOSAVE_INTERVAL_MS = 12000
+/** Toast code of the failed-autosave warning, so a later success can remove it. */
+// oxlint-disable-next-line lingui/no-unlocalized-strings -- a toast code, not copy
+const RECOVERY_WRITE_FAILED_CODE = 'RecoveryWriteFailed'
 
 /** How often a Locus link that arrived during an open checks whether the open has ended. */
 const LOCUS_LINK_RETRY_MS = 250
@@ -310,6 +318,13 @@ const TRAY_COLLAPSED_KEY = 'hew.trayCollapsed'
 const DOCK_HIDDEN_KEY = 'hew.dockHidden'
 const clampTrayWidth = (w: number): number =>
   Math.min(TRAY_WIDTH_MAX, Math.max(TRAY_WIDTH_MIN, Math.round(w)))
+/** The system clipboard's text (desktop shell), for a native Paste that a
+ *  plugin window's text field takes. */
+const readClipboardText = (): Promise<string | null> =>
+  import('@tauri-apps/plugin-clipboard-manager').then(({ readText }) => readText())
+/** `useSyncExternalStore`'s two halves while no plugin host runs. */
+const subscribeToNothing = (): (() => void) => () => {}
+const noPluginWindows = (): null => null
 /** Blur the focused element when it sits inside `el`, reporting whether it
  *  did. Called before a tray section or the whole tray unmounts from a menu
  *  item or shortcut: the tray's name and dimension fields commit on blur, and
@@ -432,6 +447,19 @@ const OPEN_FILE_LABELS = {
 } as const
 /* oxlint-enable lingui/no-unlocalized-strings */
 
+/** The section plane the kernel holds for a just-loaded document
+ * (docs/design/scenes.md §4). Read it BEFORE `notifyLoaded`, whose "new
+ * document, clean view state" reset deletes the viewport's plane and,
+ * through handleSectionChanged, would otherwise clear the kernel's too. */
+function readLoadedSection(scene: Scene): SectionPlaneJson | null {
+  try {
+    const json = scene.section_plane_json()
+    return json === undefined ? null : (parseSectionJson(JSON.parse(json)) ?? null)
+  } catch {
+    return null
+  }
+}
+
 /** The user's own `.hew` behind a load, for applyLoadedBytes to keep should
  *  it fail (failedOpen.ts). Loads of Hew's own bytes (a blank document, a
  *  bundled sample, an API load) pass none. */
@@ -447,6 +475,29 @@ interface LoadedFile {
  *  some other abort. The bar sits well under the ceiling because a browser
  *  may refuse the last growth before it. */
 const KERNEL_MEMORY_NEAR_CEILING = 3 * 1024 * 1024 * 1024
+
+/** The way left for a SketchUp file that does not fit: `hew-cli` converts it
+ *  natively. The web build offers it too, so the copy says where `hew-cli`
+ *  comes from. */
+function hewCliRoute(fileName: string): { text: string; command: string } {
+  // oxlint-disable-next-line lingui/no-unlocalized-strings -- URL
+  const guide = 'https://github.com/hew3d/hew/blob/main/docs/API_GUIDE.md#install-hew-cli'
+  const { command, namesFile } = hewCliConvertCommand(fileName, { isMac, isWindows })
+  const what = t`hew-cli, a command-line program that comes with the Hew desktop app, isn't held to that limit and can convert this file to a .hew file to open here.`
+  const how = namesFile
+    ? isWindows
+      ? t`In Command Prompt, go to the folder that holds the file and run the command below.`
+      : t`In a terminal, go to the folder that holds the file and run the command below.`
+    : isWindows
+      ? t`This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in Command Prompt, go to the folder that holds it and run the command below.`
+      : t`This file's name has characters that can't be put safely into a command. Rename the file to model.skp, then, in a terminal, go to the folder that holds it and run the command below.`
+  const help = isWindows
+    ? t`The command looks for hew-cli where Hew installs by default, for the current user only. If it isn't there, see ${guide}`
+    : isLinux
+      ? t`If the terminal can't find hew-cli, as with the Flatpak and AppImage versions of Hew, see ${guide}`
+      : t`If hew-cli isn't there, see ${guide}`
+  return { text: `${what} ${how} ${help}`, command }
+}
 
 /** An open or import of `file` failed with `err`: keep the file for a bug
  *  report (failedOpen.ts) and log the file's size and the kernel's memory
@@ -487,6 +538,7 @@ function noteOpenFailure(what: string, err: unknown, file: { name: string; bytes
     recordKernelStop(`Out of memory opening ${file.name} (${size})${memoryNote}`, {
       headline: t`This model is too large for Hew to open`,
       detail: t`Hew ran out of memory opening ${fileName} (${size}). Hew can use up to 4 GB of memory, and this model needs more. A lighter copy may open: in SketchUp, run Purge Unused and remove or simplify the heaviest components. Reload to keep working.`,
+      route: /\.skp$/i.test(fileName) ? hewCliRoute(fileName) : undefined,
     })
   } else {
     recordKernelStop(`Kernel trap opening ${file.name} (${size}): ${err.message}${memoryNote}`, {
@@ -792,7 +844,7 @@ export default function App() {
   /** The selection: one ordered list in pick order (index 0 = primary)
    * mixing nodes, construction guides and annotations in any count
    * (`SelItem`). Everything else reads the per-kind views below. */
-  const [selection, setSelection] = useState<SelItem[]>([])
+  const [selection, setSelectionState] = useState<SelItem[]>([])
   const {
     /** Selected nodes, in pick order. */
     nodes: selectedIds,
@@ -806,9 +858,16 @@ export default function App() {
    * its own Object Info panel and its own single-entity commands. */
   const loneGuide = selection.length === 1 && selection[0].kind === 'guide' ? selection[0].id : null
   const loneAnnotation = selection.length === 1 && selection[0].kind === 'annotation' ? selection[0].id : null
-  // The whole selection, readable inside stable callbacks.
+  // Stable ref to the Scene for undo/redo button state queries
+  const sceneRef = useRef<Scene | null>(null)
+  // The whole selection, always current: `selection` above is the render
+  // copy. Every change goes through `setSelection`, which keeps this and the
+  // Scene's mirror (`Scene.set_ui_selection`) in step in the same
+  // synchronous call (selectionWriter.ts).
   const selectionRef = useRef(selection)
-  selectionRef.current = selection
+  const [setSelection] = useState(() =>
+    createSelectionWriter({ ref: selectionRef, scene: () => sceneRef.current, setState: setSelectionState }),
+  )
   // Live mirrors for the test harness (read at call time).
   const selectedGuidesLive = useRef<bigint[]>([])
   selectedGuidesLive.current = selectedGuides
@@ -1250,8 +1309,6 @@ export default function App() {
   /** Imperative handle into the viewport (e.g. running a boolean). */
   const viewportApi = useRef<ViewportApi | null>(null)
 
-  // Stable ref to the Scene for undo/redo button state queries
-  const sceneRef = useRef<Scene | null>(null)
   /** The in-context entries, always current: `activeContext` above is the
    *  render copy. Every change goes through `setActiveContext`, which keeps
    *  this and the Scene's mirror (`Scene.set_ui_context`) in step in the
@@ -1306,6 +1363,11 @@ export default function App() {
    * else may replace the document until it lands. A ref, so the check is
    * synchronous. */
   const skpOpenStepsRef = useRef(false)
+  // Every write path checks skpOpenStepsRef: saveToRef, saveAsDocument (before
+  // its dialog and again after it answers), the live `save` op, the autosave
+  // tick, and, for a save frame the Scene would serve itself (the socket's or
+  // a plugin's), `LiveBridgeDeps.isOpeningDocument`. A half-built document is
+  // never written.
   // The one-time `.skp` loss notice has been shown for the current document
   // (reset on every document load — Open / New — never on save).
   const skpNoticeShownRef = useRef(false)
@@ -1408,8 +1470,11 @@ export default function App() {
   }, [libraryEdit, currentLibraryItemName, setLibraryEdit])
   // Save to Library's thumbnail pass is defined far below the save path.
   const renderAndWriteThumbnailRef = useRef<(toastId: number, name: string, bytes: Uint8Array, updated?: boolean) => void>(() => {})
-  // Stable recovery-store instance (autosave / crash recovery).
-  const recoveryStoreRef = useRef(makeRecoveryStore())
+  // Stable recovery-store instance (autosave / crash recovery). Made once:
+  // every web store answers presence pings for this tab, so a spare one would
+  // hide this tab's own snapshot from the recovery offer after a reload.
+  const [recoveryStore] = useState(makeRecoveryStore)
+  const recoveryStoreRef = useRef(recoveryStore)
   // pushUnionHidden is defined further down (it depends on `state`); reach it
   // through a ref (kept current beside its definition) like reconcileRef /
   // applyLoadedBytesRef, so applyLoadedBytes and importDocument — both defined
@@ -1442,6 +1507,13 @@ export default function App() {
   // the first write. clearRecoverySnapshot awaits it so a discard's clear
   // can't interleave with a write of the very snapshot being discarded.
   const autosaveWriteRef = useRef<Promise<void> | null>(null)
+  // The re-homing of a just-recovered snapshot (never rejects). Autosave
+  // writes and clears wait for it, so it can neither overwrite a newer
+  // snapshot nor bring back a cleared one.
+  const recoveryAdoptRef = useRef<Promise<void>>(Promise.resolve())
+  // Reports whether an autosave stored its recovery copy; defined beside
+  // the toasts and reached through a ref like `newerWarnRef`.
+  const recoveryWriteReportRef = useRef<(stored: boolean) => void>(() => {})
   // The pending autosave `setTimeout` handle, or null while disarmed. Used
   // to be an unconditional `setInterval` running for the component's whole
   // lifetime, polling every 12s forever even on a clean, unedited document
@@ -1613,6 +1685,12 @@ export default function App() {
       scheduleAutosaveTick()
       return
     }
+    // A `.skp` open is building the document between paints: the same hold,
+    // and the same wait for its end.
+    if (skpOpenStepsRef.current) {
+      scheduleAutosaveTick()
+      return
+    }
     // `Scene.save()` is transparent to an open explode session (it
     // serializes as-if-closed), so autosave needs no special-casing here.
     // Crash-recovered documents should reopen at the last view too —
@@ -1648,15 +1726,36 @@ export default function App() {
     // snapshot (or half of it) on disk. The stored promise never rejects.
     // Source first, snapshot second: a crash between the two leaves a stale
     // source beside an older snapshot (still a valid base), never a new
-    // snapshot with no source where one is due.
+    // snapshot with no source where one is due (an unbound document whose
+    // source will not store is the exception, below).
+    const identityAtWrite = documentIdentityRef.current
     const write = (async () => {
+      await recoveryAdoptRef.current
+      let sourceFailure: { error: unknown } | null = null
       if (sourceToWrite !== null) {
-        await recoveryStoreRef.current.writeSource(sourceToWrite.source)
-        persistedSourceGenRef.current = sourceGen
-        sourceOnDiskRef.current = sourceToWrite.source !== null
+        try {
+          await recoveryStoreRef.current.writeSource(sourceToWrite.source)
+          persistedSourceGenRef.current = sourceGen
+          sourceOnDiskRef.current = sourceToWrite.source !== null
+        } catch (error) {
+          // A snapshot bound to a file must not lose its source: saving it
+          // would write over that file with less than it holds. An unbound
+          // one is still worth storing without it.
+          if (meta.path !== null) throw error
+          sourceFailure = { error }
+        }
       }
-      await recoveryStoreRef.current.write(bytes, meta)
+      if (sourceFailure === null) await recoveryStoreRef.current.write(bytes, meta)
+      else {
+        // The older source goes only as the newer snapshot arrives: if that
+        // will not store either, the older copy keeps its base.
+        await recoveryStoreRef.current.write(bytes, meta, { dropSource: true })
+        sourceOnDiskRef.current = false
+        throw sourceFailure.error
+      }
     })().then(() => {
+      // An earlier write finishing late says nothing about the newer edits.
+      if (autosaveWriteRef.current === write) recoveryWriteReportRef.current(true)
       // Only mark clean while this write is still the latest — a stale
       // disarm could suppress the re-write that follows a superseding
       // edit-plus-clear interleave.
@@ -1667,11 +1766,11 @@ export default function App() {
         documentGenerationRef.current === generationAtWrite &&
         skpSourceGenRef.current === sourceGen
       ) dirtySinceAutosaveRef.current = false
-    }).catch(() => {
-      // Best effort — re-arm so the next tick retries instead of going
-      // permanently silent (the old setInterval retried every 12s
-      // regardless; a one-shot timer needs to re-schedule itself here to
-      // match).
+    }).catch((error: unknown) => {
+      LogStore.log.warn('app', `Autosave failed: ${error instanceof Error ? error.message : String(error)}`)
+      if (documentIdentityRef.current === identityAtWrite) recoveryWriteReportRef.current(false)
+      // Re-arm so the next tick retries instead of going permanently silent
+      // (a one-shot timer has to re-schedule itself).
       scheduleAutosaveTick()
     })
     autosaveWriteRef.current = write
@@ -2698,6 +2797,7 @@ export default function App() {
         // oxlint-disable-next-line lingui/no-unlocalized-strings -- live-API refusal text, English (developer surface)
         : Promise.resolve({ ok: false, refusal: 'window_not_ready', message: 'the window is still starting' }),
     getScene: () => sceneRef.current,
+    isOpeningDocument: () => skpOpenStepsRef.current,
     getViewportApi: () => viewportApi.current,
     reconcile: () => reconcileRef.current(),
     // A live `hew.scenes.apply` drives the SAME activation path the Scenes
@@ -2788,9 +2888,33 @@ export default function App() {
     return installLiveBridge(deps)
   }, [])
 
+  // The host's way to plugin menus and toolbars: null while none runs, or
+  // while it is not given (the `plugin-contributions` behavior is off).
+  const [pluginUi, setPluginUi] = useState<PluginUi | null>(null)
+  const [pluginUiRevision, setPluginUiRevision] = useState(0)
+  const stopPluginUiRef = useRef<(() => void) | null>(null)
+  // Subscribed as it is handed over, not in a later effect, so that no
+  // change is missed between the two.
+  const takePluginUi = useCallback((ui: PluginUi | null) => {
+    stopPluginUiRef.current?.()
+    stopPluginUiRef.current = ui?.subscribe(() => setPluginUiRevision(ui.revision())) ?? null
+    setPluginUi(ui)
+    setPluginUiRevision(ui?.revision() ?? 0)
+  }, [])
+
+  // The plugin windows the running host asks this window to draw.
+  const [pluginWindows, setPluginWindows] = useState<PluginWindows | null>(null)
+  const pluginWindowProps = useSyncExternalStore(
+    pluginWindows?.subscribe ?? subscribeToNothing,
+    pluginWindows?.snapshot ?? noPluginWindows,
+  )
+
   // The plugin host of this window (a Preview feature): only while the
   // Plugins switch is on, and only once the document's Scene exists. A
   // production build has no host to load (`loadPluginHost` is null).
+  // `surfaceEditRef` holds what a native Edit menu command asks the running
+  // host first; null while none runs.
+  const surfaceEditRef = useRef<SurfaceEdit | null>(null)
   useEffect(() => {
     const deps = liveBridgeDepsRef.current
     if (state?.scene === undefined || deps === null || loadPluginHost === null || !loaderEnabled('plugins')) return
@@ -2798,7 +2922,15 @@ export default function App() {
     let cancelled = false
     loadPluginHost()
       .then((start) => {
-        if (!cancelled) stop = start({ bridge: deps, toast: (message) => handleToastRef.current(message) })
+        if (cancelled) return
+        stop = start({
+          bridge: deps,
+          toast: (message, look) => handleToastRef.current(message, undefined, { plugin: look ?? { isError: false } }),
+          onPluginWindows: setPluginWindows,
+          onSurfaceEdit: (edit) => { surfaceEditRef.current = edit },
+          // Asked here, when the host starts, not once at import.
+          onPluginUi: behaviorEnabled('plugin-contributions') ? takePluginUi : undefined,
+        })
       })
       .catch((err: unknown) => LogStore.log.error('plugins', `The plugin host did not start: ${String(err)}`))
     return () => {
@@ -2808,15 +2940,15 @@ export default function App() {
   }, [state?.scene])
 
   // The bus reads the selection and the active tool from the Scene
-  // (docs/agents/HEW_API.md §7, "Selection and view state"): mirror both
-  // whenever they change, and pump, so `selection_changed` and
-  // `tool_changed` reach subscribers.
+  // (docs/agents/HEW_API.md §7, "Selection and view state"). `setSelection`
+  // already mirrors every selection change; this seeds a replaced Scene.
   useEffect(() => {
     const scene = state?.scene
     if (scene === undefined) return
-    scene.set_ui_selection(uiSelectionJson(selection))
+    // From the ref, as for the in-context entries below.
+    scene.set_ui_selection(uiSelectionJson(selectionRef.current))
     pumpEvents(scene)
-  }, [state?.scene, selection])
+  }, [state?.scene])
   // The in-context entries: `setActiveContext` already mirrors every change
   // into the Scene; this re-seeds a replaced Scene and pumps, so
   // `context_changed` reaches subscribers when the user's own clicks (not a
@@ -2829,6 +2961,8 @@ export default function App() {
     scene.set_ui_context(uiContextJson(activeContextRef.current))
     pumpEvents(scene)
   }, [state?.scene, activeContext])
+  // The active tool, mirrored whenever it changes, with a pump so
+  // `tool_changed` reaches subscribers.
   useEffect(() => {
     const scene = state?.scene
     if (scene === undefined) return
@@ -2836,15 +2970,18 @@ export default function App() {
     pumpEvents(scene)
   }, [state?.scene, activeTool])
 
-  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean }) => {
+  const handleToast = useCallback((message: string, code?: string, opts?: { persistent?: boolean; plugin?: PluginToastLook }) => {
     // Severity lives beside the copy table in kernelErrors.ts (one source; a
     // new code gets its level where it gets its message).
-    const isError = code !== undefined && isErrorLevelCode(code)
+    // A plugin's toast brings its own look; its words are the plugin's, so
+    // nothing is read from them.
+    const plugin = opts?.plugin
+    const isError = plugin !== undefined ? plugin.isError : code !== undefined && isErrorLevelCode(code)
     const level = isError ? 'error' : 'warn'
     const logMessage = code !== undefined ? `[${code}] ${message}` : message
-    LogStore.log[level]('tool', logMessage)
+    LogStore.log[level](plugin !== undefined ? 'plugins' : 'tool', logMessage)
 
-    if (isPanicError(message)) {
+    if (plugin === undefined && isPanicError(message)) {
       setKernelPanicked(true)
     }
 
@@ -2854,7 +2991,8 @@ export default function App() {
     // selection is the operands, so Model Health lists them.
     const modelHealth = toastActionFor(code, (view) => openModelHealthRef.current(view))
     // A locked hint (or the kernel's own locked refusal) offers the way out.
-    const actions = modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code)
+    const actions =
+      plugin !== undefined ? plugin.actions : modelHealth !== undefined ? [modelHealth] : lockToastActionsRef.current(code)
     const persistent = opts?.persistent === true
     // Never two lock toasts: a new one replaces the old. Nor two identical
     // ordinary toasts (the same words and code) stacked from a repeated action.
@@ -2912,6 +3050,26 @@ export default function App() {
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
+
+  // A failed autosave stays on screen until one succeeds or nothing is left
+  // unsaved. Said once per document: dismissing it is not undone by the next
+  // retry.
+  const recoveryWarnedForRef = useRef<number | null>(null)
+  recoveryWriteReportRef.current = (stored) => {
+    if (stored) {
+      if (recoveryWarnedForRef.current === null) return
+      recoveryWarnedForRef.current = null
+      setToasts((prev) => prev.filter((x) => x.code !== RECOVERY_WRITE_FAILED_CODE))
+      return
+    }
+    if (!docSessionRef.current.dirty || recoveryWarnedForRef.current === documentIdentityRef.current) return
+    recoveryWarnedForRef.current = documentIdentityRef.current
+    handleToast(
+      t`Hew couldn’t save a complete recovery copy of this document. If Hew closes unexpectedly, you could lose recent changes. Save your work now. Hew will keep trying.`,
+      RECOVERY_WRITE_FAILED_CODE,
+      { persistent: true },
+    )
+  }
 
   // A lock toast goes away on a press anywhere outside it (the press still
   // does what it normally does: this only listens, in the capture phase, and
@@ -3568,6 +3726,57 @@ export default function App() {
   const reseedHiddenStateRef = useRef(reseedHiddenStateFromScene)
   reseedHiddenStateRef.current = reseedHiddenStateFromScene
 
+  // The two halves of showing a just-loaded document the way its file says,
+  // shared by every load: a `.hew` (applyLoadedBytes), and a `.skp` opened
+  // or imported into the blank document, whose blank load applied the
+  // blank's view.
+
+  // The section cut and view style the document holds. `section` comes from
+  // `readLoadedSection`, called before `notifyLoaded`.
+  const applyLoadedView = useCallback((scene: Scene, section: SectionPlaneJson | null) => {
+    // Re-establish the loaded plane in the viewport (fires onSectionChanged →
+    // writes the same plane back into the kernel; idempotent).
+    if (section !== null) viewportApi.current?.setSectionPlane(section)
+    // The document's view style (kernel `ViewStyle`): a `.skp`'s backdrop
+    // and axes follow the file; a document without one is shown Hew's way.
+    const styleJson = scene.view_style_json()
+    const style = styleJson === undefined ? null : parseViewStyleJson(JSON.parse(styleJson))
+    viewportApi.current?.setViewStyle(style)
+    if (style !== null) setShowAxes(style.axes)
+  }, [])
+
+  // Restore the saved camera view (docs/design/camera.md §5) if the
+  // document carries one; absent (every pre-v13 file, or a v13+ document
+  // that never saved a view — File ▸ New's blank bytes always land here)
+  // falls back to the default framing (zoomExtents for a non-empty model,
+  // or the mount-time home view for a blank one). `keepCamera` leaves the
+  // view alone.
+  const frameLoadedDocument = useCallback((scene: Scene, keepCamera: boolean) => {
+    const savedCamera = scene.camera_state()
+    if (keepCamera) {
+      savedCamera?.free()
+    } else if (savedCamera !== undefined) {
+      try {
+        const applyState = {
+          projection: savedCamera.projection() as 'perspective' | 'parallel',
+          fovDeg: savedCamera.fov_deg(),
+          parallelHeight: savedCamera.parallel_height(),
+          eye: [savedCamera.eye_x(), savedCamera.eye_y(), savedCamera.eye_z()] as [number, number, number],
+          target: [savedCamera.target_x(), savedCamera.target_y(), savedCamera.target_z()] as [number, number, number],
+          up: [savedCamera.up_x(), savedCamera.up_y(), savedCamera.up_z()] as [number, number, number],
+        }
+        requestAnimationFrame(() => viewportApi.current?.applyCameraState(applyState))
+      } finally {
+        savedCamera.free()
+      }
+    } else if (!isSceneEmpty(scene)) {
+      // Frame the freshly-loaded model (Open / Recover / drag-drop / file
+      // association all funnel through here). Empty documents (File ▸ New's
+      // blank bytes) keep the default framing.
+      requestAnimationFrame(() => viewportApi.current?.zoomExtents())
+    }
+  }, [])
+
   const applyLoadedBytes = useCallback((bytes: Uint8Array, file?: LoadedFile, opts?: { keepCamera?: boolean; announce?: boolean }): boolean => {
     const scene = sceneRef.current
     if (scene === null) return false
@@ -3612,6 +3821,11 @@ export default function App() {
       )
     }
     documentLoadedRef.current = true
+    // A click's toast about the document just replaced (a refusal, a lock
+    // hint, a toast with actions that name its things) does not outlive it.
+    // Runs before this load raises its own toasts, and leaves sticky
+    // (pending) toasts such as Library saves alone.
+    setToasts((prev) => prev.filter((t) => t.sticky === true || !(t.code === EDIT_CONTEXT_HINT_CODE || isLockToastCode(t.code) || t.actions !== undefined)))
     if (file !== undefined) clearOpenAttempt()
     else forgetSettledFailure()
     // `Scene.load` cleared the `.skp` source, and this is a new document:
@@ -3655,17 +3869,7 @@ export default function App() {
     // document reuses, so stale ids would silently hide (and un-pick) unrelated
     // objects after a load. (No-op if the viewport isn't mounted yet.)
     viewportApi.current?.setHidden([], [])
-    // The document's persisted section plane (docs/design/scenes.md §4) —
-    // read BEFORE notifyLoaded, whose "new document, clean view state" reset
-    // deletes the viewport's plane and, through handleSectionChanged, would
-    // otherwise clear the kernel's freshly loaded one too.
-    let loadedSection: { origin: [number, number, number]; normal: [number, number, number]; active: boolean } | null = null
-    try {
-      const sectionJson = scene.section_plane_json()
-      if (sectionJson !== undefined) loadedSection = parseSectionJson(JSON.parse(sectionJson)) ?? null
-    } catch {
-      loadedSection = null
-    }
+    const loadedSection = readLoadedSection(scene)
     // Suppress dirty-marking while notifyLoaded triggers handleDocumentChanged;
     // the caller will commit the authoritative afterOpen state (dirty=false).
     suppressDirtyRef.current = true
@@ -3674,47 +3878,13 @@ export default function App() {
     } finally {
       suppressDirtyRef.current = false
     }
-    // Re-establish the loaded plane in the viewport (fires onSectionChanged →
-    // writes the same plane back into the kernel; idempotent).
-    if (loadedSection !== null) viewportApi.current?.setSectionPlane(loadedSection)
     // Push the seeded hides now that the scene is tessellated (notifyLoaded
     // above), so hidden-by-default tags/nodes take effect on first render
     // instead of waiting for the user to touch an eye toggle.
     pushUnionHiddenRef.current(seededHiddenKeys, seededHiddenTagPaths)
-    // The document's view style (kernel `ViewStyle`): a `.skp`'s backdrop
-    // and axes follow the file; a document without one is shown Hew's way.
-    const styleJson = scene.view_style_json()
-    const style = styleJson === undefined ? null : parseViewStyleJson(JSON.parse(styleJson))
-    viewportApi.current?.setViewStyle(style)
-    if (style !== null) setShowAxes(style.axes)
-    // Restore the saved camera view (docs/design/camera.md §5) if the
-    // document carries one; absent (every pre-v13 file, or a v13+ document
-    // that never saved a view — File ▸ New's blank bytes always land here)
-    // falls back to the pre-existing default framing (zoomExtents for a
-    // non-empty model, or the mount-time home view for a blank one).
-    const savedCamera = scene.camera_state()
-    if (keptCamera !== undefined) {
-      savedCamera?.free()
-    } else if (savedCamera !== undefined) {
-      try {
-        const applyState = {
-          projection: savedCamera.projection() as 'perspective' | 'parallel',
-          fovDeg: savedCamera.fov_deg(),
-          parallelHeight: savedCamera.parallel_height(),
-          eye: [savedCamera.eye_x(), savedCamera.eye_y(), savedCamera.eye_z()] as [number, number, number],
-          target: [savedCamera.target_x(), savedCamera.target_y(), savedCamera.target_z()] as [number, number, number],
-          up: [savedCamera.up_x(), savedCamera.up_y(), savedCamera.up_z()] as [number, number, number],
-        }
-        requestAnimationFrame(() => viewportApi.current?.applyCameraState(applyState))
-      } finally {
-        savedCamera.free()
-      }
-    } else if (!isSceneEmpty(scene)) {
-      // Frame the freshly-loaded model (Open / Recover / drag-drop / file
-      // association all funnel through here). Empty documents (File ▸ New's
-      // blank bytes) keep the default framing.
-      requestAnimationFrame(() => viewportApi.current?.zoomExtents())
-    }
+    applyLoadedView(scene, loadedSection)
+    // Revert keeps the view it had; otherwise the saved view, or a fit.
+    frameLoadedDocument(scene, keptCamera !== undefined)
     // A document with Scenes opens on its first Scene (docs/design/scenes.md
     // §5, playtest; SketchUp's own behavior) — activated instantly, no tween,
     // AFTER the saved-camera/zoom-extents frame above so the Scene's camera
@@ -3739,7 +3909,7 @@ export default function App() {
     })()
     pumpEvents(scene)
     return true
-  }, [handleToast, toastOpenFailure, reseedHiddenStateFromScene, noteDocumentEvent, setLibraryEdit])
+  }, [handleToast, toastOpenFailure, reseedHiddenStateFromScene, noteDocumentEvent, setLibraryEdit, applyLoadedView, frameLoadedDocument])
   // Keep the harness's Open path ( __hew_test.load) pointed at the latest
   // applyLoadedBytes closure.
   applyLoadedBytesRef.current = applyLoadedBytes
@@ -3805,9 +3975,8 @@ export default function App() {
   // confirmed-then-cancelled Open leaves the dirty document (and its crash
   // snapshot) untouched. Replace-in-place call sites additionally gate on
   // the pre-replace dirty flag — replacing a clean document discards
-  // nothing, and clearing anyway could delete an Escape-deferred startup
-  // snapshot on the web's single, unprotected slot (desktop slots are
-  // claim-protected by the shell).
+  // nothing. A clear only ever removes the copy this window wrote or
+  // adopted, never one still waiting to be recovered (see RecoveryStore).
   //
   // Disarms the autosave tick first, then waits out any write already in
   // flight — the shell does not order recovery_write against recovery_clear,
@@ -3825,6 +3994,7 @@ export default function App() {
       clearTimeout(autosaveTimerRef.current)
       autosaveTimerRef.current = null
     }
+    await recoveryAdoptRef.current
     const inFlight = autosaveWriteRef.current
     await inFlight
     // A newer write while we awaited means the document changed under us
@@ -3839,6 +4009,8 @@ export default function App() {
       if (latest.dirty || autosaveWriteRef.current !== inFlight) return
     }
     await recoveryStoreRef.current.clear().catch(() => { /* best effort */ })
+    // Nothing is left unsaved, so a warning about its recovery copy is over.
+    recoveryWriteReportRef.current(true)
     // The slot's `.skp` source went with the snapshot: the next autosave of
     // a `.skp` document must write it again.
     persistedSourceGenRef.current = -1
@@ -4060,7 +4232,10 @@ export default function App() {
     // objects and bumps docRev.  suppressDirtyRef is false here so the dirty
     // mark would normally fire — but we immediately set afterImport() which
     // owns dirty=true, so the net effect is correct.
+    // A `.skp` brings its section cut and view style into the blank document.
+    const importedSection = pick.kind === 'skp' ? readLoadedSection(scene) : null
     viewportApi.current?.notifyLoaded()
+    if (pick.kind === 'skp') applyLoadedView(scene, importedSection)
 
     // Re-seed hidden tags and hidden nodes from the registries the import just
     // populated — the applyLoadedBytes(blank) call above seeded from an empty
@@ -4083,7 +4258,7 @@ export default function App() {
       pick.kind === 'gltf' ? 'glTF' : pick.kind === 'skp' ? 'SKP' : pick.kind === 'stl' ? 'STL' : 'DAE'
     LogStore.log.info('app', `Imported ${fmt}: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})`)
     requestAnimationFrame(() => { viewportApi.current?.zoomExtents() })
-  }, [handleToast, applyLoadedBytes, clearRecoverySnapshot, promptStlUnits, reseedHiddenStateFromScene])
+  }, [handleToast, applyLoadedBytes, clearRecoverySnapshot, promptStlUnits, reseedHiddenStateFromScene, applyLoadedView])
 
   // The ONE open-skp path: every route that opens a `.skp` as the document's
   // OWN file (File ▸ Open, Open Recent, drag-drop, argv / single-instance /
@@ -4189,6 +4364,7 @@ export default function App() {
     // Tessellate and re-seed hidden state — the blank load seeded from an
     // empty registry. The dirty mark is suppressed: afterOpen owns it.
     // The overlay stays up (its last phase) until the view is ready.
+    const openedSection = readLoadedSection(scene)
     suppressDirtyRef.current = true
     try {
       viewportApi.current?.notifyLoaded()
@@ -4196,19 +4372,24 @@ export default function App() {
       suppressDirtyRef.current = false
       settle()
     }
+    applyLoadedView(scene, openedSection)
     reseedHiddenStateFromScene(scene)
 
     const format = normalizeDocFormat(report.container)
     skpCompatRef.current = report.compat === true
-    setDocSession(afterOpen({ name: pick.name, format, handle: pick.handle ?? null }, Date.now()))
+    // A file read only in part is not bound to the document: a Save over it
+    // would replace the whole file with the part, so Save asks where.
+    const inPart = report.incomplete === true
+    const ref: FileRef | null = inPart ? null : { name: pick.name, format, handle: pick.handle ?? null }
+    setDocSession(inPart ? afterPartialOpen(pick.name, Date.now()) : afterOpen(ref, Date.now()))
     // The import is done: announce the real document, not the blank.
-    noteDocumentEvent('opened', pick.name, { name: pick.name, format, handle: pick.handle ?? null })
+    noteDocumentEvent('opened', pick.name, ref)
     pumpEvents(scene)
-    if (opts?.silentReport !== true) setImportReport(report)
+    if (opts?.silentReport !== true || inPart) setImportReport(report)
     const kernelMemory = kernelMemoryBytes()
     LogStore.log.info('app', `Opened SKP: ${report.objects_created} objects (${importLogSplit(report.health.solids, report.health.flat_sheets + report.health.bent_sheets + report.health.cappable + report.health.holes + report.health.mixed + report.health.non_manifold)})${kernelMemory === null ? '' : `; kernel memory ${formatBytes(kernelMemory)}`}`)
+    frameLoadedDocument(scene, keptCamera !== undefined)
     requestAnimationFrame(() => {
-      if (keptCamera === undefined) viewportApi.current?.zoomExtents()
       // A document with Scenes opens on its first Scene — after the framing
       // above so the Scene's camera wins (view state; never dirties).
       scenesRef.current.activateFirstOnLoad()
@@ -4216,14 +4397,18 @@ export default function App() {
     })
     if (isTauri && typeof pick.handle === 'string') {
       const path = pick.handle
-      import('@tauri-apps/api/core').then(({ invoke }) =>
-        invoke('push_recent', { path })
-      ).catch(() => { /* ignore */ })
+      // The shell may hold this window's claim on the path (openPath takes
+      // it before the open): a window not bound to the file gives it up.
+      if (inPart) lastReportedPathRef.current = null
+      import('@tauri-apps/api/core').then(({ invoke }) => {
+        if (inPart) invoke('set_document_path', { path: null }).catch(() => { /* older shell — ignore */ })
+        return invoke('push_recent', { path })
+      }).catch(() => { /* ignore */ })
     } else if (!isTauri) {
       void recordRecent(pick.bytes, pick.name, 'open', undefined, undefined, undefined, format, isLocusHandle(pick.handle) ? pick.handle : null)
     }
     return true
-  }, [handleToast, toastOpenFailure, applyLoadedBytes, clearRecoverySnapshot, reseedHiddenStateFromScene, noteDocumentEvent])
+  }, [handleToast, toastOpenFailure, applyLoadedBytes, clearRecoverySnapshot, reseedHiddenStateFromScene, noteDocumentEvent, applyLoadedView, frameLoadedDocument])
 
   // The unified Open dialog: ONE picker accepting `.hew` plus every import
   // format, dispatching on the extension the user picked (see
@@ -4573,6 +4758,8 @@ export default function App() {
    * units and a new file takes the app's. */
   const saveToRef = useCallback(
     async (ref: FileRef | null, units?: string, compatArg?: boolean): Promise<boolean> => {
+      // A `.skp` open is still building the document: nothing is written.
+      if (skpOpenStepsRef.current) return false
       const scene = sceneRef.current
       if (scene === null) return false
       if (ref === null) return saveAsDocumentRef.current()
@@ -4833,6 +5020,7 @@ export default function App() {
     format: DocFormat
     write: (bytes: Uint8Array, suggestedName: string) => Promise<FileRef | null>
   }): Promise<boolean> => {
+    if (skpOpenStepsRef.current) return false
     const scene = sceneRef.current
     if (scene === null) return false
     // The format comes from the platform's save panel on the desktop (its
@@ -4866,6 +5054,9 @@ export default function App() {
       format = chosen.format
       compat = takesCompat(chosen.format) && chosen.compat
     }
+    // The dialog may have been open when an open started: it does not write
+    // a half-built document, however it was answered.
+    if (skpOpenStepsRef.current) return false
     pushCameraStateToScene(scene)
     const identityAtSave = documentIdentityRef.current
     scene.ensure_document_id()
@@ -5163,12 +5354,11 @@ export default function App() {
     // elsewhere, closed, or opened another file meanwhile, this revert is
     // for a document that is gone; and if the document was saved or undone
     // back to clean, there is nothing left to throw away.
-    let latest = docSessionRef.current
     const savedDuringRead = documentWriteCountRef.current !== writesAtStart
-    if (savedDuringRead) {
-      await documentWritesSettled()
-      latest = await readLatestSession()
-    }
+    if (savedDuringRead) await documentWritesSettled()
+    // Not `docSessionRef`: it is a render behind, and a New or Open made
+    // during the read may not have reached it yet.
+    const latest = await readLatestSession()
     if (latest.currentRef !== ref || sceneRef.current !== scene || scene.undo_depth() !== depthAtStart) {
       const message = t`Revert canceled: the document changed while the file was being read.`
       handleToast(message)
@@ -5465,8 +5655,8 @@ export default function App() {
       void bindLibraryItemForPath(meta.path, snapshot.bytes, recoveredRef, false)
     }
     // The recovered document still only exists in the recovery snapshot —
-    // claim() re-homed it to this window's own slot (the next autosave tick
-    // refreshes it in place); arm the tick so it will actually fire if
+    // the caller re-homes it to this window's own slot (the next autosave
+    // tick refreshes it in place); arm the tick so it will actually fire if
     // nothing else changes.
     scheduleAutosaveTick()
     if (snapshot.pathWithheld === true) {
@@ -5481,14 +5671,38 @@ export default function App() {
   const adoptSnapshotRef = useRef(adoptSnapshot)
   useEffect(() => { adoptSnapshotRef.current = adoptSnapshot }, [adoptSnapshot])
 
+  /** Recover the snapshot in `slot` into this window; true once it loaded.
+   *  The stored copy is re-homed only then, so one that will not load (a
+   *  newer Hew wrote it, or it is damaged) is still there afterwards. */
+  const recoverSlot = useCallback(async (slot: string): Promise<boolean> => {
+    const snapshot = await recoveryStoreRef.current.claim(slot)
+    if (snapshot === null) return false
+    if (!adoptSnapshotRef.current(snapshot)) {
+      handleToastRef.current(
+        t`Hew kept the autosaved copy and will offer it again the next time you open Hew.`,
+        undefined,
+        { persistent: true },
+      )
+      return false
+    }
+    recoveryAdoptRef.current = recoveryStoreRef.current.adopt(slot).catch((error: unknown) => {
+      // The copy stays where it was and is offered again.
+      LogStore.log.warn('app', `Could not re-home the recovered snapshot: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return true
+  }, [t])
+  const recoverSlotRef = useRef(recoverSlot)
+  useEffect(() => { recoverSlotRef.current = recoverSlot }, [recoverSlot])
+
   const handleRecover = useCallback(() => {
     const listings = recoveryPrompt
     if (listings === null || listings.length === 0) return
     void (async () => {
       // One snapshot loads here; every other one opens in its own window
       // (new_window parks the slot for the new webview to claim at mount).
-      // Claiming re-homes each snapshot, so nothing is shadowed, overwritten,
-      // or silently discarded — with N crashed documents, all N come back.
+      // Each snapshot is re-homed once it has loaded, so nothing is shadowed,
+      // overwritten, or silently discarded — with N crashed documents, all
+      // N come back.
       //
       // This window prefers its OWN slot when one exists (the dialog only
       // runs in the window labeled "main"): claiming a different slot while
@@ -5500,11 +5714,14 @@ export default function App() {
           ? [listings[ownIdx], ...listings.filter((_, i) => i !== ownIdx)]
           : listings
       const [first, ...rest] = ordered
-      try {
-        const snapshot = await recoveryStoreRef.current.claim(first.slot)
-        if (snapshot !== null) adoptSnapshot(snapshot)
-      } catch {
-        /* claim failed — leave this window blank rather than guessing */
+      // The web build has one window: if the newest copy will not load, the
+      // next one is tried, so a bad copy does not hide the ones behind it.
+      for (const listing of isTauri ? [first] : ordered) {
+        try {
+          if (await recoverSlot(listing.slot)) break
+        } catch {
+          /* claim failed — leave this window blank rather than guessing */
+        }
       }
       if (isTauri && rest.length > 0) {
         try {
@@ -5518,7 +5735,7 @@ export default function App() {
       }
     })()
     setRecoveryPrompt(null)
-  }, [recoveryPrompt, adoptSnapshot])
+  }, [recoveryPrompt, recoverSlot])
 
   // Declining recovery (Discard or Esc) is a fresh launch: the Welcome screen
   // the recovery prompt pre-empted is offered now, unless the user turned it
@@ -6128,9 +6345,113 @@ export default function App() {
     })
   }, [libraryIndex, libraryPlacements, t])
 
+  /** The window state a contributed item's `when` is read from. */
+  const pluginAppState = (): WhenAppState => ({
+    platform: isTauri ? 'desktop' : 'web',
+    selectionMirror: uiSelectionJson(selection),
+    sessionStack: sessionStack.map((f) => ({ kind: f.node.kind, id: f.node.id.toString() })),
+    inContext: activeContext.map((n) => ({ kind: n.kind, id: n.id.toString() })),
+    activeTool,
+    documentSaved: !docSession.dirty,
+  })
+  const resolvedTheme = useSyncExternalStore(subscribeResolvedTheme, getResolvedTheme)
+  const pluginView = useMemo(
+    () => pluginUi?.view({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }) ?? null,
+    // The state `pluginAppState` reads is listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pluginUi, pluginUiRevision, selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme],
+  )
+  /** What the view adds to the menu bar, rail and dock; nothing without one. */
+  const pluginProps = useMemo(() => {
+    if (pluginView === null) return null
+    const { roots } = pluginView
+    return {
+      menuItems: {
+        file: extraMenuFrom(roots.file),
+        edit: extraMenuFrom(roots.edit),
+        object: extraMenuFrom(roots.object),
+        view: extraMenuFrom(roots.view),
+        draw: extraMenuFrom(roots.draw),
+        tools: extraMenuFrom(roots.tools),
+        camera: extraMenuFrom(roots.camera),
+        window: extraMenuFrom(roots.window),
+        help: extraMenuFrom(roots.help),
+      },
+      menus: pluginView.pluginMenus.map((m) => ({ key: m.plugin, label: m.name, items: extraMenuFrom(m.items) })),
+      viewToolbars: {
+        label: pluginView.words.toolbars,
+        items: pluginView.toolbars.map((b) => ({ key: b.key, label: b.label, checked: b.shown })),
+      },
+      railGroups: pluginView.toolbars
+        .filter((b) => b.shown)
+        .map((b) => ({ key: b.key, label: b.label, items: b.items.map(extraItemFrom) })),
+      dockVerbs: pluginView.dockVerbs.map(extraItemFrom),
+    }
+  }, [pluginView])
+  const togglePluginToolbar = (key: string) => {
+    const toolbar = pluginView?.toolbars.find((b) => b.key === key)
+    if (toolbar !== undefined) pluginUi?.setToolbarShown(key, !toolbar.shown)
+  }
+
+  // macOS desktop: what the plugins contribute also goes to the native menu
+  // bar. The push reads the window state through a ref, as it is when it
+  // sends; it pushes by itself when the contributions change and on focus.
+  const nativeMenuInputRef = useRef(() => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme }))
+  nativeMenuInputRef.current = () => ({ app: pluginAppState(), locale: activeI18n.locale, theme: resolvedTheme })
+  const nativeMenuPushRef = useRef<{ refresh(): void } | null>(null)
+  /** Called when this window gains focus, by the native menu's own focus
+   *  subscription below. */
+  const menuFocusListenersRef = useRef(new Set<() => void>())
+  useEffect(() => {
+    if (!isTauri || !isMac || pluginUi === null || loadNativeMenuPush === null) return
+    let stop: (() => void) | null = null
+    let cancelled = false
+    loadNativeMenuPush()
+      .then((start) => {
+        if (cancelled) return
+        const push = start({
+          platform: { isTauri, isMac },
+          ui: pluginUi,
+          input: () => nativeMenuInputRef.current(),
+          onFocus: (fn) => {
+            menuFocusListenersRef.current.add(fn)
+            return () => {
+              menuFocusListenersRef.current.delete(fn)
+            }
+          },
+          invoke: (command, args) => loadMenuBridge().then(({ invoke }) => invoke(command, args)),
+        })
+        nativeMenuPushRef.current = push
+        stop = () => push.stop()
+      })
+      .catch((err: unknown) => LogStore.log.error('plugins', `The native menu push did not start: ${String(err)}`))
+    return () => {
+      cancelled = true
+      nativeMenuPushRef.current = null
+      stop?.()
+    }
+  }, [pluginUi])
+  // The state `when` reads changed; the list is `pluginView`'s own.
+  useEffect(() => {
+    nativeMenuPushRef.current?.refresh()
+  }, [selection, sessionStack, activeContext, activeTool, docSession.dirty, activeI18n.locale, resolvedTheme])
+
   const paletteExtraEntries = useMemo(
-    () => [...paletteModelEntries, ...paletteLibraryEntries],
-    [paletteModelEntries, paletteLibraryEntries],
+    () => [
+      ...paletteModelEntries,
+      ...paletteLibraryEntries,
+      ...(pluginView?.palette ?? []).map((item): PaletteEntry => ({
+        id: item.id,
+        label: item.label,
+        description: item.description,
+        // oxlint-disable-next-line lingui/no-unlocalized-strings -- palette group ID
+        group: 'Extra',
+        icon: item.icon ?? undefined,
+        chip: item.pluginName,
+        synonyms: [item.pluginName],
+      })),
+    ],
+    [paletteModelEntries, paletteLibraryEntries, pluginView],
   )
 
   /** The display name a freshly-opened SaveToLibraryPopover should pre-fill
@@ -7167,11 +7488,31 @@ export default function App() {
   /* oxlint-disable lingui/no-unlocalized-strings -- live-API refusal messages are a developer surface, English */
   useEffect(() => {
     liveOpRef.current = async (op, args): Promise<LiveOpOutcome> => {
+      // The client's `expect_generation`, checked by the shell before it
+      // asked: an edit may have landed since, so compare again before
+      // anything else for the operations that write, replace or close the
+      // document, and refuse as the dispatcher does.
+      const expected = args.expect_generation
+      if ((op === 'save' || op === 'revert' || op === 'close') && typeof expected === 'number' && Number.isInteger(expected)) {
+        const actual = sceneRef.current?.history_generation()
+        if (actual !== undefined && BigInt(expected) !== actual) {
+          return {
+            ok: false,
+            refusal: 'generation_moved',
+            message: 'The document changed since this envelope was computed. Read it again and resend.',
+            detail: { expected, actual: Number(actual) },
+          }
+        }
+      }
       // A plugin command holds the document: saving would write it half
       // done, and open, revert, and close would replace it under the
       // command (docs/agents/PLUGINS.md "Compounds").
       if ((op === 'save' || op === 'open' || op === 'revert' || op === 'close') && sceneRef.current?.busy()) {
         return { ok: false, refusal: 'document_busy', message: 'a plugin command is running on this document' }
+      }
+      // A `.skp` open is still building the document: a save waits for it.
+      if (op === 'save' && skpOpenStepsRef.current) {
+        return { ok: false, refusal: 'document_busy', message: 'a .skp file is still opening' }
       }
       if (op === 'save') {
         // `hew.doc.save`: a named path saves (and rebinds) there; none
@@ -7403,19 +7744,11 @@ export default function App() {
     if (scene === null) return null
     const structural = source.filter(isStructuralNode)
     const drawing = source.filter(isCopyableDrawing)
-    let named: { json: string; shapes: number }
-    try {
-      named = clipboardDrawing(scene, [...structural, ...drawing])
-    } catch {
-      named = { json: '[]', shapes: 0 }
-    }
-    if (structural.length === 0 && named.shapes === 0) {
-      if (source.length > 0) handleToast(nothingToCopyToast())
-      return null
-    }
     const sel = structuralSelection(structural) ?? { kinds: new Uint8Array(0), ids: new BigUint64Array(0) }
-    let bytes: Uint8Array
-    try {
+    // Both reads happen while the drawing's names are good (see
+    // `withClipboardDrawing`). `null`: nothing to copy.
+    const read = (named: ClipboardDrawing) => {
+      if (structural.length === 0 && named.shapes === 0) return null
       // The window nonce makes this a CLIPBOARD copy: the kernel stamps
       // every definition the copy carries with where it came from, so a
       // paste back into this same document (handlePaste passes the same
@@ -7423,34 +7756,58 @@ export default function App() {
       // Move+copy makes — instead of minting an unlinked duplicate. The
       // scene composes its document epoch in, so a copy taken before
       // File ▸ Open/New in this window never links into the new document.
-      bytes = scene.extract_clipboard(sel.kinds, sel.ids, named.json, clipboardSourceIdRef.current)
+      const bytes = scene.extract_clipboard(sel.kinds, sel.ids, named.json, clipboardSourceIdRef.current)
+      // Paste In Place's affine (see ClipboardContent.placementAffine): the
+      // kernel's own reconstruction of this exact selection's original world
+      // position — `Scene.extract_clipboard_placement` runs the SAME logic
+      // `extract_clipboard` used above (crates/kernel's
+      // `extract_placement_with_drawing`/`visible_world_bottom_center`, which
+      // count the copied drawing too), covering BOTH the identity-axes
+      // re-origin case and the moved-axes case, so this can never drift from
+      // what the copy actually did and Paste In Place never has to
+      // special-case either axes state itself. `undefined` (no visible
+      // content) falls back to `null`.
+      let placement: Float64Array | number[] | undefined
+      try {
+        placement = scene.extract_clipboard_placement(sel.kinds, sel.ids, named.json)
+      } catch {
+        placement = undefined
+      }
+      return { bytes, shapes: named.shapes, placement }
+    }
+    let copy: ReturnType<typeof read>
+    let unnamed: unknown
+    try {
+      let reading = false
+      try {
+        copy = withClipboardDrawing(scene, [...structural, ...drawing], (named) => {
+          reading = true
+          return read(named)
+        })
+      } catch (err) {
+        // Drawing that cannot be named is left out; a refused read is said.
+        if (reading) throw err
+        unnamed = err
+        copy = read({ json: '[]', shapes: 0 })
+      }
     } catch (err) {
       const code = parseKernelErrorCode(err)
       const rawMsg = err instanceof Error ? err.message : String(err)
       handleToast(kernelErrorMessage(code ?? 'Unknown', rawMsg), code ?? undefined)
       return null
     }
-    const kinds = [...new Set(structural.map((n) => n.kind as string))]
-    if (named.shapes > 0) kinds.push('drawing')
-    // Paste In Place's affine (see ClipboardContent.placementAffine): the
-    // kernel's own reconstruction of this exact selection's original world
-    // position — `Scene.extract_clipboard_placement` runs the SAME logic
-    // `extract_clipboard` used above (crates/kernel's
-    // `extract_placement_with_drawing`/`visible_world_bottom_center`, which
-    // count the copied drawing too), covering BOTH the identity-axes
-    // re-origin case and the moved-axes case, so this can never drift from
-    // what the copy actually did and Paste In Place never has to
-    // special-case either axes state itself. `undefined` (no visible
-    // content) falls back to `null`.
-    let placement: Float64Array | number[] | undefined
-    try {
-      placement = scene.extract_clipboard_placement(sel.kinds, sel.ids, named.json)
-    } catch {
-      placement = undefined
+    if (copy === null) {
+      // With nothing else to copy, why the drawing was left out is the news.
+      const code = parseKernelErrorCode(unnamed)
+      if (code !== null) handleToast(kernelErrorMessage(code, String(unnamed)), code)
+      else if (source.length > 0) handleToast(nothingToCopyToast())
+      return null
     }
-    const placementAffine = placement === undefined ? null : Array.from(placement)
+    const { bytes, shapes } = copy
+    const kinds = [...new Set(structural.map((n) => n.kind as string))]
+    if (shapes > 0) kinds.push('drawing')
+    const placementAffine = copy.placement === undefined ? null : Array.from(copy.placement)
     const objects = structural.length
-    const shapes = named.shapes
     // Where the copy came from, so a paste back into this document can link
     // (see clipboard/linkedPaste.ts). A copy that carries drawing has none:
     // a linked paste places only the copied nodes, so it would drop the
@@ -7485,7 +7842,7 @@ export default function App() {
     if (kept === null) return
     const copied = doCopy(kept)
     if (copied === null) return
-    // Delete exactly what the copy carried (a picked edge's whole shape).
+    // Delete exactly what the copy carried (a picked curve's whole shape).
     const go = scene === null ? copied : cutTargets(scene, copied)
     viewportApi.current?.runDelete(go, [], [], { cut: true })
     // Only nodes were copied: guides and annotations stay, still selected.
@@ -7531,7 +7888,10 @@ export default function App() {
       const linkNodes = plan.kind === 'linked' ? plan.nodes : null
       // An independent paste must not link back to the originals either:
       // without the window's origin the kernel makes its own definitions.
-      const pasteOrigin = plan.kind === 'plain' ? plan.origin : clipboardSourceIdRef.current
+      const pasteOrigin =
+        plan.kind === 'plain'
+          ? (plan.origin ?? independentPasteOrigin(clipboardSourceIdRef.current))
+          : clipboardSourceIdRef.current
 
       if (inPlace) {
         if (linkNodes !== null) {
@@ -7648,6 +8008,16 @@ export default function App() {
     // dropped here, wherever it came from (the native menu, a keymap chord,
     // the palette, the dock, a saved binding).
     if (!actionAllowed(payload)) return
+    // A plugin toolbar's check item in the native menu
+    // (`plugin-toolbar:<plugin id>:<toolbar id>`). It shows or hides a
+    // toolbar and leaves the document alone, so a running command does not
+    // hold it, as with the web menu bar's own entry. (Dropping it would also
+    // leave the check mark the native menu has already flipped.)
+    if (payload.startsWith('plugin-toolbar:')) {
+      const [, plugin, toolbar] = payload.split(':')
+      togglePluginToolbar(`${plugin}/${toolbar}`)
+      return
+    }
     // A plugin command holds the document (docs/agents/PLUGINS.md
     // "Compounds"): only window focus, settings, updates, and help run.
     // The palette's actions come through here too.
@@ -7660,6 +8030,12 @@ export default function App() {
         payload.startsWith('help-')
       )
     ) {
+      return
+    }
+    // A plugin's item (menu bar, rail, dock, palette, native menu): the
+    // host runs it with the window's state as it is now.
+    if (payload.startsWith('plugin:')) {
+      void pluginUi?.run(payload, pluginAppState())
       return
     }
     // Palette "jump" entries (dynamic Model group) carry their target in the
@@ -7795,9 +8171,10 @@ export default function App() {
       // Paste In Place, a fire that lands while a field has focus (the
       // native macOS ⇧⌘A key equivalent reaches here regardless) simply
       // does nothing rather than changing the scene selection out from
-      // under an in-progress rename.
+      // under an in-progress rename. The Outliner filter holds no edit, so
+      // Select None works from it: a native menu click leaves focus there.
       case 'edit-select-none':
-        if (isTextFieldFocused() || welcomeOpenRef.current) break
+        if ((isTextFieldFocused() && !isOutlinerFilterFocused()) || welcomeOpenRef.current) break
         handleSelectNone()
         break
       case 'edit-invert-selection':
@@ -8087,6 +8464,10 @@ export default function App() {
     // in the window it was routed to).
     import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) => {
       return getCurrentWebviewWindow().listen<string>('menu-action', (event) => {
+        // A native Edit command while a plugin window has the focus is that
+        // window's (its text field's, or dropped), not the model's. Asked
+        // here only: a key or a click in Hew's own UI never reaches it.
+        if (surfaceEditRef.current?.(event.payload, readClipboardText) === true) return
         menuActionRef.current(event.payload)
       })
     }).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore if not in Tauri */ })
@@ -8435,8 +8816,7 @@ export default function App() {
               : null
           invoke('frontend_ready').catch(() => { /* older shell — ignore */ })
           if (slot != null) {
-            const snapshot = await recoveryStoreRef.current.claim(slot)
-            if (snapshot !== null) adoptSnapshotRef.current(snapshot)
+            await recoverSlotRef.current(slot)
             return
           }
           if (windowOpen != null) {
@@ -8721,7 +9101,9 @@ export default function App() {
     let cancelled = false
     import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-        if (focused) setMenuFocusTick((t) => t + 1)
+        if (!focused) return
+        setMenuFocusTick((t) => t + 1)
+        for (const fn of menuFocusListenersRef.current) fn()
       }),
     ).then((fn) => { if (cancelled) fn(); else unlisten = fn }).catch(() => { /* ignore */ })
     return () => { cancelled = true; unlisten?.() }
@@ -9297,6 +9679,15 @@ export default function App() {
   // Modifier chord shown in the Precision-snap chip: a keyboard shortcut label, not translated.
   // oxlint-disable-next-line lingui/no-unlocalized-strings -- keyboard shortcut label
   const precisionKeys = isMac ? '⌘⌥' : 'Ctrl+Alt'
+  // The status bar's movement keys while flying (fly-navigation.md §4).
+  const flyKeys =
+    fly.mode === 'hold'
+      ? t`W S forward/back · A D strafe · E Q up/down · wheel speed · Shift fast`
+      : fly.locked
+        ? t`W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits`
+        : fly.canLock
+          ? t`click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
+          : t`W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
   if (state === null) {
     return (
       <main style={{ fontFamily: 'sans-serif', padding: '1rem' }}>
@@ -9714,6 +10105,11 @@ export default function App() {
           centered title is shown by TitleBar on Linux/Windows so it is
           hidden here in that case. */}
       <MenuBar
+        extraItems={pluginProps?.menuItems}
+        extraMenus={pluginProps?.menus}
+        viewToolbars={pluginProps?.viewToolbars}
+        onRunExtra={(id) => menuActionRef.current(id)}
+        onToggleViewToolbar={togglePluginToolbar}
         name={shownDocumentName}
         saveState={saveStateLabel(docSession, nowTick)}
         nativeMenuBar={isTauri && isMac}
@@ -9979,6 +10375,8 @@ export default function App() {
           libraryOpen={showLibrary}
           narrow={railNarrow}
           onToggleNarrow={toggleRailNarrow}
+          extraGroups={pluginProps?.railGroups}
+          onRunExtra={(id) => menuActionRef.current(id)}
         />
         <div
           style={{ flex: 1, minWidth: 0, position: 'relative' }}
@@ -10180,6 +10578,16 @@ export default function App() {
             </FloatingWindow>
           )}
 
+          {/* Plugins' own windows (a Preview feature). Directly in this
+              positioned box, which each one measures and stays inside, and
+              through the loader's lazy entry, so a production build holds
+              none of it. */}
+          {PluginWindowLayer !== null && pluginWindowProps !== null && pluginWindowProps.windows.length > 0 && (
+            <Suspense fallback={null}>
+              <PluginWindowLayer {...pluginWindowProps} />
+            </Suspense>
+          )}
+
           {/* View-only isolation (Model Health): what is shown, and the way back. */}
           {isolatedCount !== null && (
             <IsolationBar
@@ -10265,6 +10673,7 @@ export default function App() {
               hoveringSketchRegion={hoveringSketchRegion}
               gates={{ canGroup: canGroupNow, canMakeComponent: canMakeComp || (menuGates?.canPromote ?? false), canBoolean, canSaveToLibrary: libraryStore().available(), canUnlink: menuGates?.canUnlink ?? false, canUnlinkAll: menuGates?.canUnlinkAll ?? false, linkedKind: menuGates?.linkedKind ?? null, presentedKind: menuGates?.presentedKind ?? null, canLock: menuGates?.canLock ?? false, canUnlock: menuGates?.canUnlock ?? false }}
               onRun={(id) => menuActionRef.current(id)}
+              extraVerbs={pluginProps?.dockVerbs}
             />
           </div>
           )}
@@ -10609,7 +11018,12 @@ export default function App() {
             <ScenesPanel scenes={scenes} rename={scenesRename} />
           </TraySection>
           <TraySection title={trayTitle.changes} collapsed={!showChanges} onToggle={() => setShowChanges((v) => !v)}>
-            <ChangesPanel scene={state.scene} docRev={docRev} reasons={docSession.nonUndoableReasons} />
+            <ChangesPanel
+              scene={state.scene}
+              docRev={docRev}
+              reasons={docSession.nonUndoableReasons}
+              originBadge={pluginUi === null ? undefined : (connection) => pluginUi.originBadge(connection, activeI18n.locale)}
+            />
           </TraySection>
         </div>
         </>)}
@@ -10650,7 +11064,7 @@ export default function App() {
           flexShrink: 0,
         }}
       >
-        <span style={{ color: 'var(--text-tertiary)', fontWeight: 600 }}>{toolLabel(toolName)}</span>
+        <span style={{ color: 'var(--text-tertiary)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>{toolLabel(toolName)}</span>
         {/* While flying (fly-navigation.md §4), the movement keys replace
             the tool's guidance — shown the moment the right button goes
             down, so a right-drag that used to pan explains itself. The
@@ -10658,15 +11072,15 @@ export default function App() {
         {fly.mode !== 'off' ? (
           <>
             <span style={{ color: 'var(--text-section)' }} aria-hidden="true">·</span>
-            <span style={{ color: 'var(--text-tertiary)', fontWeight: 600 }} data-testid="fly-hint"><Trans context="camera mode" comment="Status bar label while flying through the model">Fly</Trans></span>
-            <span style={{ color: 'var(--text-faint)' }}>
-              {fly.mode === 'hold'
-                ? t`W S forward/back · A D strafe · E Q up/down · wheel speed · Shift fast`
-                : fly.locked
-                  ? t`W S forward/back · A D strafe · E Q up/down · mouse or trackpad looks · wheel or pinch sets speed · Shift fast · Esc exits`
-                  : fly.canLock
-                    ? t`click the view to look with the mouse · W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`
-                    : t`W S forward/back · A D strafe · E Q up/down · scroll looks · pinch sets speed · Shift fast · Esc exits`}
+            <span style={{ color: 'var(--text-tertiary)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="fly-hint"><Trans context="camera mode" comment="Status bar label while flying through the model">Fly</Trans></span>
+            {/* One line: the status bar has no room for two. The keys give
+                way only after the tool's own hint is down to its minimum,
+                and the whole legend stays in the tooltip. */}
+            <span
+              style={{ color: 'var(--text-faint)', flexShrink: 1, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}
+              title={flyKeys}
+            >
+              {flyKeys}
             </span>
             {/* The tool keeps working underneath, so its own stage guidance
                 ("Click the next point…") stays visible after the keys —
@@ -10676,7 +11090,7 @@ export default function App() {
                 <span style={{ color: 'var(--text-section)' }} aria-hidden="true">·</span>
                 {/* Truncated rather than wrapped: the legend plus a long stage
                     hint would otherwise grow the status bar to two lines. */}
-                <span style={{ color: 'var(--text-faint)', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{toolStageHint}</span>
+                <span style={{ color: 'var(--text-faint)', flex: '1 1 0', minWidth: '12em', maxWidth: 'max-content', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{toolStageHint}</span>
               </>
             )}
           </>
@@ -11278,6 +11692,7 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
         onRun={(id) => menuActionRef.current(id)}
         extraEntries={paletteExtraEntries}
+        extraGroupTitle={pluginView?.words.paletteGroup}
         gates={{
           selection: selection.length > 0,
           canGroup: menuGates?.canGroup ?? false,

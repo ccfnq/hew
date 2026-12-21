@@ -11,6 +11,7 @@
 
 use crate::host::CliHost;
 use crate::live::{self, LiveOptions};
+use crate::stdout::{print, print_failure, stream_to};
 use api::{Connection, DispatchOutcome, Grant, Host, Registry, Request, RequestId};
 use kernel::Document;
 use std::path::Path;
@@ -257,7 +258,7 @@ fn run_script_live(
             Ok(DispatchOutcome::Reply(response) | DispatchOutcome::DryRun(response)) => {
                 let value = serde_json::to_value(&response).expect("Response serializes");
                 if response.error.is_some() {
-                    println!("{value}");
+                    print_failure(&value);
                     responses.push(value);
                     return Err(1);
                 }
@@ -274,7 +275,7 @@ fn run_script_live(
                                 "id": value.get("id").cloned().unwrap_or(serde_json::Value::Null),
                                 "result": rewritten,
                             });
-                            println!("{wrapped}");
+                            print(format_args!("{wrapped}\n"));
                             responses.push(wrapped);
                         }
                         Err(msg) => {
@@ -296,12 +297,12 @@ fn run_script_live(
                             // The same reply a host that owned the filesystem
                             // would have given, on stdout where a script reads it.
                             let failed = write_failure_reply(&value, &method, &msg);
-                            println!("{failed}");
+                            print_failure(&failed);
                             responses.push(failed);
                             return Err(1);
                         }
                     };
-                    println!("{saved}");
+                    print(format_args!("{saved}\n"));
                     responses.push(saved);
                 } else if record_reply(responses, &response) {
                     return Err(1);
@@ -322,7 +323,7 @@ fn run_script_live(
 /// signal to stop).
 fn record_reply(responses: &mut Vec<serde_json::Value>, response: &api::Response) -> bool {
     let value = serde_json::to_value(response).expect("Response serializes");
-    println!("{value}");
+    print(format_args!("{value}\n"));
     let is_error = response.error.is_some();
     if is_error {
         eprintln!(
@@ -363,6 +364,9 @@ fn parse_script(text: &str) -> Result<Vec<serde_json::Value>, String> {
 pub struct DispatchResult {
     pub exit_code: i32,
     pub response: Option<serde_json::Value>,
+    /// Why the save back after the command refused (`--file` only), as
+    /// printed to stderr.
+    pub save_refusal: Option<serde_json::Value>,
 }
 
 /// `hew-cli dispatch <method> [params] --file <model.hew>` (docs/agents/HEW_API.md
@@ -382,6 +386,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     };
 
@@ -396,6 +401,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
     if let Some(failure) = run_silently(
@@ -409,6 +415,7 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
 
@@ -439,32 +446,49 @@ pub fn dispatch_file(file: &Path, method: &str, params: serde_json::Value) -> Di
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
     let value = serde_json::to_value(&response).expect("Response serializes");
-    println!("{value}");
     if response.error.is_some() {
+        print_failure(&value);
         return DispatchResult {
             exit_code: 1,
             response: Some(value),
+            save_refusal: None,
         };
     }
+    print(format_args!("{value}\n"));
 
     if !read_only && let Err(refusal) = host.save_document(&doc, None, None, None, false) {
-        eprintln!(
-            "{}",
-            serde_json::to_string(&refusal_data(&refusal)).unwrap()
-        );
+        // This command has no save path to pass, so the host's remedy for
+        // a file read in part does not apply: say what does.
+        let refusal = if refusal.name == "path_required" && host.opened_in_part() {
+            api::Refusal::api(
+                "path_required",
+                "Hew could not read all of this SketchUp file, so parts of the model may be \
+                 missing, and dispatch --file does not save over it: the command ran, but \
+                 its change to the document was not saved. To keep the change, open the \
+                 file in a script for hew-cli run and save it with hew.doc.save and the \
+                 path of another file.",
+            )
+        } else {
+            refusal
+        };
+        let data = refusal_data(&refusal);
+        eprintln!("{}", serde_json::to_string(&data).unwrap());
         return DispatchResult {
             exit_code: 1,
             response: Some(value),
+            save_refusal: Some(data),
         };
     }
 
     DispatchResult {
         exit_code: 0,
         response: Some(value),
+        save_refusal: None,
     }
 }
 
@@ -498,10 +522,15 @@ pub fn dispatch_live(
     if crate::live_library::is_local_only(method, &params) {
         let response = crate::live_library::dispatch_local(method, &params);
         let value = serde_json::to_value(&response).expect("Response serializes");
-        println!("{value}");
+        if response.error.is_some() {
+            print_failure(&value);
+        } else {
+            print(format_args!("{value}\n"));
+        }
         return DispatchResult {
             exit_code: if response.error.is_some() { 1 } else { 0 },
             response: Some(value),
+            save_refusal: None,
         };
     }
 
@@ -513,6 +542,7 @@ pub fn dispatch_live(
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
@@ -521,6 +551,7 @@ pub fn dispatch_live(
         return DispatchResult {
             exit_code: 1,
             response: None,
+            save_refusal: None,
         };
     }
 
@@ -532,10 +563,11 @@ pub fn dispatch_live(
         Ok(p) => p,
         Err(response) => {
             let value = serde_json::to_value(&response).expect("Response serializes");
-            println!("{value}");
+            print_failure(&value);
             return DispatchResult {
                 exit_code: 1,
                 response: Some(value),
+                save_refusal: None,
             };
         }
     };
@@ -563,10 +595,11 @@ pub fn dispatch_live(
         Ok(DispatchOutcome::Reply(response) | DispatchOutcome::DryRun(response)) => {
             let value = serde_json::to_value(&response).expect("Response serializes");
             if response.error.is_some() {
-                println!("{value}");
+                print_failure(&value);
                 return DispatchResult {
                     exit_code: 1,
                     response: Some(value),
+                    save_refusal: None,
                 };
             }
             if let Some(outcome) = crate::live_library::finish_save(method, &client_params, &value)
@@ -584,10 +617,11 @@ pub fn dispatch_live(
                             "id": value.get("id").cloned().unwrap_or(serde_json::Value::Null),
                             "result": rewritten,
                         });
-                        println!("{wrapped}");
+                        print(format_args!("{wrapped}\n"));
                         DispatchResult {
                             exit_code: 0,
                             response: Some(wrapped),
+                            save_refusal: None,
                         }
                     }
                     Err(msg) => {
@@ -595,28 +629,33 @@ pub fn dispatch_live(
                         DispatchResult {
                             exit_code: 1,
                             response: Some(value),
+                            save_refusal: None,
                         }
                     }
                 };
             }
             if let Some(path) = client_write_path {
                 match finish_client_write(&value, &path) {
-                    Ok(saved) => println!("{saved}"),
+                    Ok(saved) => {
+                        print(format_args!("{saved}\n"));
+                    }
                     Err(msg) => {
                         let failed = write_failure_reply(&value, method, &msg);
-                        println!("{failed}");
+                        print_failure(&failed);
                         return DispatchResult {
                             exit_code: 1,
                             response: Some(failed),
+                            save_refusal: None,
                         };
                     }
                 }
             } else {
-                println!("{value}");
+                print(format_args!("{value}\n"));
             }
             DispatchResult {
                 exit_code: 0,
                 response: Some(value),
+                save_refusal: None,
             }
         }
         Ok(DispatchOutcome::Dropped | DispatchOutcome::Forward(_)) => {
@@ -627,6 +666,7 @@ pub fn dispatch_live(
             DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             }
         }
     }
@@ -935,6 +975,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
             return DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             };
         }
     };
@@ -953,6 +994,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
                 return DispatchResult {
                     exit_code: 1,
                     response: Some(value),
+                    save_refusal: None,
                 };
             }
             if let Some(documents) = value
@@ -960,12 +1002,13 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
                 .and_then(|d| d.as_array())
             {
                 for document in documents {
-                    println!("{document}");
+                    print(format_args!("{document}\n"));
                 }
             }
             DispatchResult {
                 exit_code: 0,
                 response: Some(value),
+                save_refusal: None,
             }
         }
         Ok(DispatchOutcome::Dropped | DispatchOutcome::Forward(_)) => {
@@ -976,6 +1019,7 @@ pub fn list_documents_live(opts: &LiveOptions) -> DispatchResult {
             DispatchResult {
                 exit_code: 1,
                 response: None,
+                save_refusal: None,
             }
         }
     }
@@ -1041,21 +1085,12 @@ pub fn events_session(
             return 1;
         }
     }
-    let print = |out: &mut dyn std::io::Write, frame: &serde_json::Value| -> bool {
-        writeln!(out, "{frame}").and_then(|()| out.flush()).is_ok()
-    };
     for frame in session.take_events() {
-        if !print(out, &frame) {
-            return 1;
-        }
+        stream_to(out, format_args!("{frame}\n"));
     }
     loop {
         match session.read_frame(None) {
-            Ok(frame) => {
-                if !print(out, &frame) {
-                    return 1;
-                }
-            }
+            Ok(frame) => stream_to(out, format_args!("{frame}\n")),
             Err(live::LiveError::Closed) => return 0,
             Err(e) => {
                 eprintln!("hew-cli events --live: {e}");

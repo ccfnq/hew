@@ -329,6 +329,8 @@ impl Document {
                 ..
             } => {
                 b.object(Modified, *object);
+                // A definition member's reshape changes the definition.
+                b.owner_defs(&[*object], &[], &[]);
                 b.objects(Added, split_off.iter().copied());
                 if !split_off.is_empty() {
                     b.parent(*parent);
@@ -550,6 +552,7 @@ impl Document {
                 objects,
                 groups,
                 instances,
+                sketches: _,
                 copied,
             } => {
                 b.node(Added, *root);
@@ -565,6 +568,7 @@ impl Document {
                 groups,
                 instances,
                 guides,
+                sketches: _,
                 copied,
             } => {
                 for g in guides {
@@ -617,6 +621,7 @@ impl Document {
                 created_groups,
                 created_instances,
                 created_roots,
+                prev_parent_members: _,
                 created_sketches,
                 reanchored,
                 // A baked base material is part of creating the copies.
@@ -681,13 +686,16 @@ impl Document {
             // definition emptied: then the definition, the entered
             // instance, and the live sibling placements are deleted
             // outright and anchored annotations detach, which a save
-            // writes and a subscriber must hear about.
+            // writes and a subscriber must hear about. Nor when it moves a
+            // lock onto a linked set: the set and the parts whose own lock
+            // it took are modified, as a Lock names them.
             DocAction::SessionClosed {
                 instance,
                 component,
                 emptied,
                 emptied_instances,
                 reanchored,
+                hoisted_locks,
                 ..
             } => {
                 if *emptied {
@@ -695,6 +703,10 @@ impl Document {
                     b.instance(Removed, *instance);
                     b.instances(Removed, emptied_instances.iter().copied());
                     b.reanchored(reanchored);
+                }
+                if !hoisted_locks.is_empty() {
+                    b.component(Modified, *component);
+                    b.nodes(Modified, hoisted_locks.iter().copied());
                 }
             }
             // A group session's open hides the group node and its close
