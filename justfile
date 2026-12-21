@@ -35,9 +35,8 @@ release-locus tag:
       "$base" "$base" "$(git log --no-merges --format='- %s (%h)' "$base"..HEAD)")"
     gh release create "{{tag}}" -R {{fork}} --target main --title "{{tag}}" --notes "$notes" "dist/hew-web-{{tag}}.tar.gz"
 
-# Rebase the fork's commits onto an upstream release tag.
+# Merge an upstream release tag into the fork.
 sync-upstream tag:
     git remote get-url upstream >/dev/null 2>&1 || git remote add upstream {{upstream}}
     git fetch upstream --tags
-    git rebase --onto "{{tag}}" "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-locus*')" main
-    @echo "Rebased onto {{tag}}. Push with: git push --force-with-lease origin main"
+    git merge --no-ff --signoff -m "Merge upstream {{tag}}" "{{tag}}"

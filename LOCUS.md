@@ -49,13 +49,7 @@ the fork's commits since the upstream tag.
 
 ## Upstream
 
-`main` is upstream's release tag plus the fork's commits. To move to a new
-upstream release, run `just sync-upstream <tag>` and push with
-`git push --force-with-lease origin main`.
-
-The seams (file host, Library source, boot entries) are proposed upstream in
-[hew3d/hew#170](https://github.com/hew3d/hew/issues/170), so the fork can
-shrink to configuration. A large `.skp` the fork cannot open is
-[hew3d/hew#171](https://github.com/hew3d/hew/issues/171).
+`main` is the fork's commits with each upstream release tag merged in. To move
+to a new upstream release, run `just sync-upstream <tag>` and push.
 
 Commits carry a DCO sign-off (`git commit -s`), as upstream requires.
